@@ -1,0 +1,240 @@
+"""Unit tests for `claudebolt.parse_passes` (DESIGN.md §10.3, M2)."""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+
+import pytest
+
+from claudebolt import parse_passes as pp
+from claudebolt.backends.base import ClaudeboltError
+
+
+# --------------------------------------------------------------------------
+# Splitting
+# --------------------------------------------------------------------------
+
+
+def test_splits_on_llvm_after_marker(print_after_all_small):
+    n_markers = print_after_all_small.count("*** IR Dump After")
+    entries = pp.parse_dump(print_after_all_small, fmt="llvm")
+    assert n_markers == 5
+    assert len(entries) == n_markers
+    assert [e.phase for e in entries] == ["After"] * n_markers
+    assert entries[0].name == "SROAPass"
+    assert entries[0].scope == "tiny_add"
+    assert entries[-1].name == "AMDGPUPrintfRuntimeBindingPass"
+    assert entries[-1].scope == "[module]"
+    assert all(e.content.strip() for e in entries)
+
+
+def test_new_and_legacy_pm_markers(print_after_all_mixed_pm):
+    entries = pp.parse_dump(print_after_all_mixed_pm, fmt="llvm")
+    names = [e.name for e in entries]
+    assert names == [
+        "Loop-Closed SSA Form Pass",
+        "DummyCGSCCPass",
+        "AMDGPU DAG->DAG Pattern Instruction Selection",
+    ]
+    # legacy PM appends the pass-arg spelling in parentheses
+    assert [e.arg for e in entries] == ["lcssa", "DummyCGSCCPass", "amdgpu-isel"]
+    # the '#' spelling is a machine-function pass -> the `mir` IR level
+    assert [e.level for e in entries] == ["llvm", "llvm", "mir"]
+
+
+def test_marker_sharing_a_line_with_ir_keeps_the_ir(print_after_all_mixed_pm):
+    """LLVM sometimes prints the first IR line on the marker line itself."""
+    entries = pp.parse_dump(print_after_all_mixed_pm, fmt="llvm")
+    dummy = next(e for e in entries if e.name == "DummyCGSCCPass")
+    assert dummy.content.startswith("; Function Attrs:")
+
+
+def test_auto_format_detection(print_after_all_small):
+    assert pp.detect_format(print_after_all_small) == "llvm"
+    mlir = "// -----// IR Dump Before Inliner (inline) //----- //\nmodule {}\n"
+    assert pp.detect_format(mlir) == "mlir"
+
+
+def test_mlir_marker_format():
+    text = (
+        "// -----// IR Dump Before Inliner (inline) //----- //\n"
+        "module { tt.func @k() { tt.return } }\n"
+        "// -----// IR Dump Before Canonicalizer (canonicalize) //----- //\n"
+        "module { tt.func @k() { tt.return } }\n"
+    )
+    entries = pp.parse_dump(text, fmt="mlir")
+    assert [e.name for e in entries] == ["Inliner", "Canonicalizer"]
+    assert [e.arg for e in entries] == ["inline", "canonicalize"]
+
+
+# --------------------------------------------------------------------------
+# Ordering / numbering / table
+# --------------------------------------------------------------------------
+
+
+def test_pass_ordering_and_numbering(tmp_path, print_after_all_small):
+    entries = pp.split_dump(print_after_all_small, tmp_path, kernel_name="tiny_add")
+    assert [e.order for e in entries] == [1, 2, 3, 4, 5]
+
+    written = sorted(p.name for p in tmp_path.glob("[0-9][0-9][0-9]_*"))
+    assert written == sorted(e.filename for e in entries)
+    assert written[0].startswith("001_llvm_SROAPass")
+
+    table = (tmp_path / "COMPILER_PASSES.txt").read_text()
+    for e in entries:
+        assert e.filename in table
+        assert e.name in table
+    # the table lists passes in order
+    positions = [table.index(e.filename) for e in entries]
+    assert positions == sorted(positions)
+
+
+def test_changed_vs_unchanged_flag(print_after_all_small):
+    entries = pp.build_pass_list(pp.parse_dump(print_after_all_small, fmt="llvm"))
+    flags = {e.name: e.changed for e in entries}
+    # SROA is the first emitted pass -> no baseline -> reported as changed
+    assert flags["SROAPass"] is True
+    # EarlyCSE really does rewrite this kernel's IR
+    assert flags["EarlyCSEPass"] is True
+    # ...and these two leave it byte-identical
+    assert flags["CallSiteSplittingPass"] is False
+    assert flags["OpenMPOptPass"] is False
+    assert sum(1 for v in flags.values() if not v) >= 1
+    assert sum(1 for v in flags.values() if v) >= 1
+
+
+def test_before_after_pairing_marks_unchanged():
+    text = (
+        "; *** IR Dump Before FooPass on k ***\n"
+        "define void @k() { ret void }\n"
+        "; *** IR Dump After FooPass on k ***\n"
+        "define void @k() { ret void }\n"
+        "; *** IR Dump Before BarPass on k ***\n"
+        "define void @k() { ret void }\n"
+        "; *** IR Dump After BarPass on k ***\n"
+        "define void @k() { unreachable }\n"
+    )
+    entries = pp.build_pass_list(pp.parse_dump(text, fmt="llvm"))
+    assert [(e.name, e.changed) for e in entries] == [("FooPass", False), ("BarPass", True)]
+
+
+def test_before_only_dump_infers_after_content():
+    """MLIR's default is Before-only: pass i's result is pass i+1's input."""
+    text = (
+        "// -----// IR Dump Before A (a) //----- //\n"
+        "v0\n"
+        "// -----// IR Dump Before B (b) //----- //\n"
+        "v1\n"
+        "// -----// IR Dump Before C (c) //----- //\n"
+        "v1\n"
+    )
+    entries = pp.build_pass_list(pp.parse_dump(text, fmt="mlir"))
+    assert [e.name for e in entries] == ["A", "B", "C"]
+    assert [e.content for e in entries] == ["v1", "v1", "v1"]
+    assert [e.changed for e in entries] == [True, False, False]
+
+
+# --------------------------------------------------------------------------
+# File contents
+# --------------------------------------------------------------------------
+
+
+def test_pass_name_and_stage_header(tmp_path, print_after_all_small):
+    entries = pp.split_dump(print_after_all_small, tmp_path)
+    body = (tmp_path / entries[1].filename).read_text()
+    head = body.split("\n")
+    assert head[0] == f"// Pass: {entries[1].name}"
+    assert "// Phase: After" in head
+    assert f"// Stage: {entries[1].level}" in head
+    assert f"// Order: {entries[1].order}" in head
+    assert any(h.startswith("// Changed:") for h in head)
+    assert any(h.startswith("// =====") for h in head)
+    # the IR body survives intact after the header separator
+    sep = body.index("// =====")
+    assert entries[1].content.strip() in body[sep:]
+
+
+def test_filenames_are_sanitized(print_after_all_mixed_pm):
+    entries = pp.build_pass_list(pp.parse_dump(print_after_all_mixed_pm, fmt="llvm"))
+    names = [pp.pass_filename(e) for e in entries]
+    assert names[2] == "003_mir_AMDGPU_DAG-_DAG_Pattern_Instruction_Selection.mir"
+    for n in names:
+        assert re.fullmatch(r"\d{3}_[a-z]+_[A-Za-z0-9_\-]+\.\w+", n), n
+
+
+def test_level_extension_is_backend_supplied(tmp_path, print_after_all_small):
+    entries = pp.split_dump(print_after_all_small, tmp_path, level_ext={"llvm": "myir"})
+    assert all(e.filename.endswith(".myir") for e in entries)
+
+
+# --------------------------------------------------------------------------
+# Error handling
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("text", ["", "   \n\n", "no markers at all\njust some text\n"])
+def test_malformed_dump_no_crash(text):
+    with pytest.raises(ClaudeboltError):
+        pp.parse_dump(text)
+
+
+def test_truncated_dump_still_yields_the_partial_pass():
+    text = "; *** IR Dump After FooPass on k ***\ndefine void @k() {\n"
+    entries = pp.parse_dump(text, fmt="llvm")
+    assert len(entries) == 1
+    assert entries[0].name == "FooPass"
+
+
+def test_cli_reports_clear_error_without_traceback(tmp_path, capsys):
+    bad = tmp_path / "bad.txt"
+    bad.write_text("nothing to see here\n")
+    rc = pp.main([str(bad), str(tmp_path / "out")])
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert err.startswith("error: ")
+    assert "Traceback" not in err
+
+
+def test_cli_missing_file(tmp_path, capsys):
+    rc = pp.main([str(tmp_path / "nope.txt"), str(tmp_path / "out")])
+    assert rc == 1
+    assert "not found" in capsys.readouterr().err
+
+
+def test_module_run_as_script_has_no_traceback(tmp_path):
+    """Belt and braces: the process exits non-zero with a one-line message."""
+    bad = tmp_path / "bad.txt"
+    bad.write_text("nothing\n")
+    proc = subprocess.run(
+        [sys.executable, "-m", "claudebolt.parse_passes", str(bad), str(tmp_path / "o")],
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 1
+    assert "Traceback" not in proc.stderr
+
+
+# --------------------------------------------------------------------------
+# -filter-print-funcs scoping (§7.2)
+# --------------------------------------------------------------------------
+
+
+def test_filter_print_funcs_scope(module_scope_dump):
+    """Module-scope printing shows every function; filtering keeps only one."""
+    entries = pp.parse_dump(module_scope_dump, fmt="llvm")
+    assert all("@alpha" in e.content and "@beta" in e.content for e in entries)
+
+    filtered = pp.build_pass_list(pp.parse_dump(module_scope_dump, fmt="llvm"), filter_func="alpha")
+    for e in filtered:
+        assert e.content.count("\ndefine ") + e.content.startswith("define ") == 1
+        assert "@alpha" in e.content
+        assert "@beta(" not in e.content
+        # module header lines are retained so the result still reads as IR
+        assert "target triple" in e.content
+
+
+def test_filter_module_to_function_is_a_noop_when_absent():
+    text = "define void @other() {\n  ret void\n}\n"
+    assert pp.filter_module_to_function(text, "missing") == text

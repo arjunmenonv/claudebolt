@@ -1,0 +1,278 @@
+; *** IR Dump After SROAPass on tiny_add ***
+; Function Attrs: convergent mustprogress norecurse nounwind
+define protected amdgpu_kernel void @tiny_add(ptr addrspace(1) noalias noundef %0, ptr addrspace(1) noalias noundef %1, ptr addrspace(1) noalias noundef %2, i32 noundef %3) #5 {
+  %5 = ptrtoint ptr addrspace(1) %0 to i64
+  %6 = inttoptr i64 %5 to ptr
+  %7 = ptrtoint ptr addrspace(1) %1 to i64
+  %8 = inttoptr i64 %7 to ptr
+  %9 = ptrtoint ptr addrspace(1) %2 to i64
+  %10 = inttoptr i64 %9 to ptr
+  %11 = call noundef i32 @_ZN24__hip_builtin_blockIdx_t7__get_xEv() #20
+  %12 = call noundef i32 @_ZN24__hip_builtin_blockDim_t7__get_xEv() #20
+  %13 = mul i32 %11, %12
+  %14 = call noundef i32 @_ZN25__hip_builtin_threadIdx_t7__get_xEv() #20
+  %15 = add i32 %13, %14
+  br label %16
+
+16:                                               ; preds = %36, %4
+  %17 = phi float [ 0.000000e+00, %4 ], [ %37, %36 ]
+  %18 = phi i32 [ 0, %4 ], [ %38, %36 ]
+  %19 = icmp slt i32 %18, 4
+  br i1 %19, label %22, label %20
+
+20:                                               ; preds = %16
+  %21 = icmp slt i32 %15, %3
+  br i1 %21, label %39, label %42
+
+22:                                               ; preds = %16
+  %23 = add nsw i32 %15, %18
+  %24 = icmp slt i32 %23, %3
+  br i1 %24, label %25, label %36
+
+25:                                               ; preds = %22
+  %26 = add nsw i32 %15, %18
+  %27 = sext i32 %26 to i64
+  %28 = getelementptr inbounds float, ptr %6, i64 %27
+  %29 = load float, ptr %28, align 4, !tbaa !19
+  %30 = add nsw i32 %15, %18
+  %31 = sext i32 %30 to i64
+  %32 = getelementptr inbounds float, ptr %8, i64 %31
+  %33 = load float, ptr %32, align 4, !tbaa !19
+  %34 = fmul contract float %29, %33
+  %35 = fadd contract float %17, %34
+  br label %36
+
+36:                                               ; preds = %22, %25
+  %37 = phi float [ %35, %25 ], [ %17, %22 ]
+  %38 = add nsw i32 %18, 1
+  br label %16, !llvm.loop !21
+
+39:                                               ; preds = %20
+  %40 = sext i32 %15 to i64
+  %41 = getelementptr inbounds float, ptr %10, i64 %40
+  store float %17, ptr %41, align 4, !tbaa !19
+  br label %42
+
+42:                                               ; preds = %39, %20
+  ret void
+}
+; *** IR Dump After EarlyCSEPass on tiny_add ***
+; Function Attrs: convergent mustprogress norecurse nounwind
+define protected amdgpu_kernel void @tiny_add(ptr addrspace(1) noalias noundef %0, ptr addrspace(1) noalias noundef %1, ptr addrspace(1) noalias noundef %2, i32 noundef %3) #5 {
+  %5 = ptrtoint ptr addrspace(1) %0 to i64
+  %6 = inttoptr i64 %5 to ptr
+  %7 = ptrtoint ptr addrspace(1) %1 to i64
+  %8 = inttoptr i64 %7 to ptr
+  %9 = ptrtoint ptr addrspace(1) %2 to i64
+  %10 = inttoptr i64 %9 to ptr
+  %11 = call noundef i32 @_ZN24__hip_builtin_blockIdx_t7__get_xEv() #20
+  %12 = call noundef i32 @_ZN24__hip_builtin_blockDim_t7__get_xEv() #20
+  %13 = mul i32 %11, %12
+  %14 = call noundef i32 @_ZN25__hip_builtin_threadIdx_t7__get_xEv() #20
+  %15 = add i32 %13, %14
+  br label %16
+
+16:                                               ; preds = %33, %4
+  %17 = phi float [ 0.000000e+00, %4 ], [ %34, %33 ]
+  %18 = phi i32 [ 0, %4 ], [ %35, %33 ]
+  %19 = icmp slt i32 %18, 4
+  br i1 %19, label %22, label %20
+
+20:                                               ; preds = %16
+  %21 = icmp slt i32 %15, %3
+  br i1 %21, label %36, label %39
+
+22:                                               ; preds = %16
+  %23 = add nsw i32 %15, %18
+  %24 = icmp slt i32 %23, %3
+  br i1 %24, label %25, label %33
+
+25:                                               ; preds = %22
+  %26 = sext i32 %23 to i64
+  %27 = getelementptr inbounds float, ptr %6, i64 %26
+  %28 = load float, ptr %27, align 4, !tbaa !19
+  %29 = getelementptr inbounds float, ptr %8, i64 %26
+  %30 = load float, ptr %29, align 4, !tbaa !19
+  %31 = fmul contract float %28, %30
+  %32 = fadd contract float %17, %31
+  br label %33
+
+33:                                               ; preds = %22, %25
+  %34 = phi float [ %32, %25 ], [ %17, %22 ]
+  %35 = add nsw i32 %18, 1
+  br label %16, !llvm.loop !21
+
+36:                                               ; preds = %20
+  %37 = sext i32 %15 to i64
+  %38 = getelementptr inbounds float, ptr %10, i64 %37
+  store float %17, ptr %38, align 4, !tbaa !19
+  br label %39
+
+39:                                               ; preds = %36, %20
+  ret void
+}
+; *** IR Dump After CallSiteSplittingPass on tiny_add ***
+; Function Attrs: convergent mustprogress norecurse nounwind
+define protected amdgpu_kernel void @tiny_add(ptr addrspace(1) noalias noundef %0, ptr addrspace(1) noalias noundef %1, ptr addrspace(1) noalias noundef %2, i32 noundef %3) #5 {
+  %5 = ptrtoint ptr addrspace(1) %0 to i64
+  %6 = inttoptr i64 %5 to ptr
+  %7 = ptrtoint ptr addrspace(1) %1 to i64
+  %8 = inttoptr i64 %7 to ptr
+  %9 = ptrtoint ptr addrspace(1) %2 to i64
+  %10 = inttoptr i64 %9 to ptr
+  %11 = call noundef i32 @_ZN24__hip_builtin_blockIdx_t7__get_xEv() #20
+  %12 = call noundef i32 @_ZN24__hip_builtin_blockDim_t7__get_xEv() #20
+  %13 = mul i32 %11, %12
+  %14 = call noundef i32 @_ZN25__hip_builtin_threadIdx_t7__get_xEv() #20
+  %15 = add i32 %13, %14
+  br label %16
+
+16:                                               ; preds = %33, %4
+  %17 = phi float [ 0.000000e+00, %4 ], [ %34, %33 ]
+  %18 = phi i32 [ 0, %4 ], [ %35, %33 ]
+  %19 = icmp slt i32 %18, 4
+  br i1 %19, label %22, label %20
+
+20:                                               ; preds = %16
+  %21 = icmp slt i32 %15, %3
+  br i1 %21, label %36, label %39
+
+22:                                               ; preds = %16
+  %23 = add nsw i32 %15, %18
+  %24 = icmp slt i32 %23, %3
+  br i1 %24, label %25, label %33
+
+25:                                               ; preds = %22
+  %26 = sext i32 %23 to i64
+  %27 = getelementptr inbounds float, ptr %6, i64 %26
+  %28 = load float, ptr %27, align 4, !tbaa !19
+  %29 = getelementptr inbounds float, ptr %8, i64 %26
+  %30 = load float, ptr %29, align 4, !tbaa !19
+  %31 = fmul contract float %28, %30
+  %32 = fadd contract float %17, %31
+  br label %33
+
+33:                                               ; preds = %22, %25
+  %34 = phi float [ %32, %25 ], [ %17, %22 ]
+  %35 = add nsw i32 %18, 1
+  br label %16, !llvm.loop !21
+
+36:                                               ; preds = %20
+  %37 = sext i32 %15 to i64
+  %38 = getelementptr inbounds float, ptr %10, i64 %37
+  store float %17, ptr %38, align 4, !tbaa !19
+  br label %39
+
+39:                                               ; preds = %36, %20
+  ret void
+}
+; *** IR Dump After OpenMPOptPass on [module] ***
+; Function Attrs: convergent mustprogress norecurse nounwind
+define protected amdgpu_kernel void @tiny_add(ptr addrspace(1) noalias noundef %0, ptr addrspace(1) noalias noundef %1, ptr addrspace(1) noalias noundef %2, i32 noundef %3) #5 {
+  %5 = ptrtoint ptr addrspace(1) %0 to i64
+  %6 = inttoptr i64 %5 to ptr
+  %7 = ptrtoint ptr addrspace(1) %1 to i64
+  %8 = inttoptr i64 %7 to ptr
+  %9 = ptrtoint ptr addrspace(1) %2 to i64
+  %10 = inttoptr i64 %9 to ptr
+  %11 = call noundef i32 @_ZN24__hip_builtin_blockIdx_t7__get_xEv() #20
+  %12 = call noundef i32 @_ZN24__hip_builtin_blockDim_t7__get_xEv() #20
+  %13 = mul i32 %11, %12
+  %14 = call noundef i32 @_ZN25__hip_builtin_threadIdx_t7__get_xEv() #20
+  %15 = add i32 %13, %14
+  br label %16
+
+16:                                               ; preds = %33, %4
+  %17 = phi float [ 0.000000e+00, %4 ], [ %34, %33 ]
+  %18 = phi i32 [ 0, %4 ], [ %35, %33 ]
+  %19 = icmp slt i32 %18, 4
+  br i1 %19, label %22, label %20
+
+20:                                               ; preds = %16
+  %21 = icmp slt i32 %15, %3
+  br i1 %21, label %36, label %39
+
+22:                                               ; preds = %16
+  %23 = add nsw i32 %15, %18
+  %24 = icmp slt i32 %23, %3
+  br i1 %24, label %25, label %33
+
+25:                                               ; preds = %22
+  %26 = sext i32 %23 to i64
+  %27 = getelementptr inbounds float, ptr %6, i64 %26
+  %28 = load float, ptr %27, align 4, !tbaa !19
+  %29 = getelementptr inbounds float, ptr %8, i64 %26
+  %30 = load float, ptr %29, align 4, !tbaa !19
+  %31 = fmul contract float %28, %30
+  %32 = fadd contract float %17, %31
+  br label %33
+
+33:                                               ; preds = %22, %25
+  %34 = phi float [ %32, %25 ], [ %17, %22 ]
+  %35 = add nsw i32 %18, 1
+  br label %16, !llvm.loop !21
+
+36:                                               ; preds = %20
+  %37 = sext i32 %15 to i64
+  %38 = getelementptr inbounds float, ptr %10, i64 %37
+  store float %17, ptr %38, align 4, !tbaa !19
+  br label %39
+
+39:                                               ; preds = %36, %20
+  ret void
+}
+; *** IR Dump After AMDGPUPrintfRuntimeBindingPass on [module] ***
+; Function Attrs: convergent mustprogress norecurse nounwind
+define protected amdgpu_kernel void @tiny_add(ptr addrspace(1) noalias noundef %0, ptr addrspace(1) noalias noundef %1, ptr addrspace(1) noalias noundef %2, i32 noundef %3) #5 {
+  %5 = ptrtoint ptr addrspace(1) %0 to i64
+  %6 = inttoptr i64 %5 to ptr
+  %7 = ptrtoint ptr addrspace(1) %1 to i64
+  %8 = inttoptr i64 %7 to ptr
+  %9 = ptrtoint ptr addrspace(1) %2 to i64
+  %10 = inttoptr i64 %9 to ptr
+  %11 = call noundef i32 @_ZN24__hip_builtin_blockIdx_t7__get_xEv() #20
+  %12 = call noundef i32 @_ZN24__hip_builtin_blockDim_t7__get_xEv() #20
+  %13 = mul i32 %11, %12
+  %14 = call noundef i32 @_ZN25__hip_builtin_threadIdx_t7__get_xEv() #20
+  %15 = add i32 %13, %14
+  br label %16
+
+16:                                               ; preds = %33, %4
+  %17 = phi float [ 0.000000e+00, %4 ], [ %34, %33 ]
+  %18 = phi i32 [ 0, %4 ], [ %35, %33 ]
+  %19 = icmp slt i32 %18, 4
+  br i1 %19, label %22, label %20
+
+20:                                               ; preds = %16
+  %21 = icmp slt i32 %15, %3
+  br i1 %21, label %36, label %39
+
+22:                                               ; preds = %16
+  %23 = add nsw i32 %15, %18
+  %24 = icmp slt i32 %23, %3
+  br i1 %24, label %25, label %33
+
+25:                                               ; preds = %22
+  %26 = sext i32 %23 to i64
+  %27 = getelementptr inbounds float, ptr %6, i64 %26
+  %28 = load float, ptr %27, align 4, !tbaa !19
+  %29 = getelementptr inbounds float, ptr %8, i64 %26
+  %30 = load float, ptr %29, align 4, !tbaa !19
+  %31 = fmul contract float %28, %30
+  %32 = fadd contract float %17, %31
+  br label %33
+
+33:                                               ; preds = %22, %25
+  %34 = phi float [ %32, %25 ], [ %17, %22 ]
+  %35 = add nsw i32 %18, 1
+  br label %16, !llvm.loop !21
+
+36:                                               ; preds = %20
+  %37 = sext i32 %15 to i64
+  %38 = getelementptr inbounds float, ptr %10, i64 %37
+  store float %17, ptr %38, align 4, !tbaa !19
+  br label %39
+
+39:                                               ; preds = %36, %20
+  ret void
+}

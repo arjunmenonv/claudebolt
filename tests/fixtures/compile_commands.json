@@ -1,0 +1,26 @@
+[
+  {
+    "directory": "/work/project/build",
+    "command": "/opt/rocm/bin/hipcc -DHIPBLASLT_USE_ROCROLLER -DUSE_DISTRIBUTED -D__HIP_PLATFORM_AMD__ -D__HIP_PLATFORM_AMD__=1 -Dconv_wmma_EXPORTS -I/work/project/include -isystem /usr/local/lib/python3.12/dist-packages/torch/include -isystem /opt/rocm/include/hiprand -std=gnu++17 -fPIC --offload-arch=gfx1201 -O3 -fPIC -D__HIP_PLATFORM_AMD__=1 -DUSE_ROCM -std=c++17 -MD -MT CMakeFiles/conv_wmma.dir/kernels/conv_kernel.cpp.o -MF CMakeFiles/conv_wmma.dir/kernels/conv_kernel.cpp.o.d -o CMakeFiles/conv_wmma.dir/kernels/conv_kernel.cpp.o -c /work/project/kernels/conv_kernel.cpp",
+    "file": "/work/project/kernels/conv_kernel.cpp",
+    "output": "CMakeFiles/conv_wmma.dir/kernels/conv_kernel.cpp.o"
+  },
+  {
+    "directory": "/work/project/build",
+    "arguments": [
+      "/opt/rocm/bin/hipcc",
+      "-D__HIP_PLATFORM_AMD__=1",
+      "-I/work/project/include",
+      "-std=c++17",
+      "--offload-arch=gfx1100",
+      "-O3",
+      "-fPIC",
+      "-o",
+      "CMakeFiles/conv_wmma.dir/custom_op/conv_custom_op.cpp.o",
+      "-c",
+      "/work/project/custom_op/conv_custom_op.cpp"
+    ],
+    "file": "/work/project/custom_op/conv_custom_op.cpp",
+    "output": "CMakeFiles/conv_wmma.dir/custom_op/conv_custom_op.cpp.o"
+  }
+]

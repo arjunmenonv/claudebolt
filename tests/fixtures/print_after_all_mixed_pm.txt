@@ -1,0 +1,249 @@
+*** IR Dump After Loop-Closed SSA Form Pass (lcssa) ***
+; Function Attrs: mustprogress nofree norecurse nosync nounwind willreturn memory(argmem: readwrite)
+define protected amdgpu_kernel void @tiny_add(ptr addrspace(1) noalias noundef readonly captures(none) %0, ptr addrspace(1) noalias noundef readonly captures(none) %1, ptr addrspace(1) noalias noundef writeonly captures(none) %2, i32 noundef %3) local_unnamed_addr #0 {
+  %5 = call nonnull align 16 dereferenceable(288) ptr addrspace(4) @llvm.amdgcn.kernarg.segment.ptr()
+  %6 = bitcast ptr addrspace(4) %5 to ptr addrspace(4), !amdgpu.uniform !13
+  %7 = load <3 x i64>, ptr addrspace(4) %6, align 16, !invariant.load !13
+  %8 = extractelement <3 x i64> %7, i32 0
+  %9 = inttoptr i64 %8 to ptr addrspace(1)
+  %10 = extractelement <3 x i64> %7, i32 1
+  %11 = inttoptr i64 %10 to ptr addrspace(1)
+  %12 = getelementptr inbounds i8, ptr addrspace(4) %5, i64 24, !amdgpu.uniform !13
+  %13 = load i32, ptr addrspace(4) %12, align 8, !invariant.load !13, !noundef !13
+  %14 = tail call noundef i32 @llvm.amdgcn.workgroup.id.x()
+  %15 = tail call dereferenceable(256) ptr addrspace(4) @llvm.amdgcn.implicitarg.ptr()
+  %16 = getelementptr inbounds nuw i8, ptr addrspace(4) %15, i64 12, !amdgpu.uniform !13
+  %17 = load i16, ptr addrspace(4) %16, align 4, !tbaa !14, !range !16, !noalias !17
+  %18 = zext nneg i16 %17 to i32
+  %19 = mul i32 %14, %18
+  %20 = tail call noundef range(i32 0, 1024) i32 @llvm.amdgcn.workitem.id.x()
+  %21 = add i32 %19, %20
+  %22 = icmp slt i32 %21, %13
+  %23 = call { i1, i32 } @llvm.amdgcn.if.i32(i1 %22)
+  %24 = extractvalue { i1, i32 } %23, 0
+  %25 = extractvalue { i1, i32 } %23, 1
+  br i1 %24, label %26, label %34
+
+26:                                               ; preds = %4
+  %27 = sext i32 %21 to i64
+  %28 = getelementptr inbounds [4 x i8], ptr addrspace(1) %11, i64 %27
+  %29 = getelementptr inbounds [4 x i8], ptr addrspace(1) %9, i64 %27
+  %30 = load float, ptr addrspace(1) %29, align 4, !tbaa !22, !alias.scope !24, !noalias !25
+  %31 = load float, ptr addrspace(1) %28, align 4, !tbaa !22, !alias.scope !26, !noalias !27
+  %32 = fmul contract float %30, %31
+  %33 = fadd contract float %32, 0.000000e+00
+  br label %34, !amdgpu.uniform !13
+
+34:                                               ; preds = %26, %4
+  %35 = phi float [ 0.000000e+00, %4 ], [ %33, %26 ]
+  call void @llvm.amdgcn.end.cf.i32(i32 %25)
+  %36 = add nsw i32 %21, 1
+  %37 = icmp slt i32 %36, %13
+  %38 = call { i1, i32 } @llvm.amdgcn.if.i32(i1 %37)
+  %39 = extractvalue { i1, i32 } %38, 0
+  %40 = extractvalue { i1, i32 } %38, 1
+  br i1 %39, label %41, label %51
+
+41:                                               ; preds = %34
+  %42 = sext i32 %21 to i64
+  %43 = getelementptr [4 x i8], ptr addrspace(1) %11, i64 %42
+  %44 = getelementptr i8, ptr addrspace(1) %43, i64 4
+  %45 = getelementptr [4 x i8], ptr addrspace(1) %9, i64 %42
+  %46 = getelementptr i8, ptr addrspace(1) %45, i64 4
+  %47 = load float, ptr addrspace(1) %46, align 4, !tbaa !22, !alias.scope !24, !noalias !25
+  %48 = load float, ptr addrspace(1) %44, align 4, !tbaa !22, !alias.scope !26, !noalias !27
+  %49 = fmul contract float %47, %48
+  %50 = fadd contract float %35, %49
+  br label %51, !amdgpu.uniform !13
+
+51:                                               ; preds = %41, %34
+  %52 = phi float [ %35, %34 ], [ %50, %41 ]
+  call void @llvm.amdgcn.end.cf.i32(i32 %40)
+  %53 = add nsw i32 %21, 2
+  %54 = icmp slt i32 %53, %13
+  %55 = call { i1, i32 } @llvm.amdgcn.if.i32(i1 %54)
+  %56 = extractvalue { i1, i32 } %55, 0
+  %57 = extractvalue { i1, i32 } %55, 1
+  br i1 %56, label %58, label %68
+
+58:                                               ; preds = %51
+  %59 = sext i32 %21 to i64
+  %60 = getelementptr [4 x i8], ptr addrspace(1) %11, i64 %59
+  %61 = getelementptr i8, ptr addrspace(1) %60, i64 8
+  %62 = getelementptr [4 x i8], ptr addrspace(1) %9, i64 %59
+  %63 = getelementptr i8, ptr addrspace(1) %62, i64 8
+  %64 = load float, ptr addrspace(1) %63, align 4, !tbaa !22, !alias.scope !24, !noalias !25
+  %65 = load float, ptr addrspace(1) %61, align 4, !tbaa !22, !alias.scope !26, !noalias !27
+  %66 = fmul contract float %64, %65
+  %67 = fadd contract float %52, %66
+  br label %68, !amdgpu.uniform !13
+
+68:                                               ; preds = %58, %51
+  %69 = phi float [ %52, %51 ], [ %67, %58 ]
+  call void @llvm.amdgcn.end.cf.i32(i32 %57)
+  %70 = add nsw i32 %21, 3
+  %71 = icmp slt i32 %70, %13
+  %72 = call { i1, i32 } @llvm.amdgcn.if.i32(i1 %71)
+  %73 = extractvalue { i1, i32 } %72, 0
+  %74 = extractvalue { i1, i32 } %72, 1
+  br i1 %73, label %75, label %85
+
+75:                                               ; preds = %68
+  %76 = sext i32 %21 to i64
+  %77 = getelementptr [4 x i8], ptr addrspace(1) %11, i64 %76
+  %78 = getelementptr i8, ptr addrspace(1) %77, i64 12
+  %79 = getelementptr [4 x i8], ptr addrspace(1) %9, i64 %76
+  %80 = getelementptr i8, ptr addrspace(1) %79, i64 12
+  %81 = load float, ptr addrspace(1) %80, align 4, !tbaa !22, !alias.scope !24, !noalias !25
+  %82 = load float, ptr addrspace(1) %78, align 4, !tbaa !22, !alias.scope !26, !noalias !27
+  %83 = fmul contract float %81, %82
+  %84 = fadd contract float %69, %83
+  br label %85, !amdgpu.uniform !13
+
+85:                                               ; preds = %75, %68
+  %86 = phi float [ %69, %68 ], [ %84, %75 ]
+  call void @llvm.amdgcn.end.cf.i32(i32 %74)
+  %87 = call { i1, i32 } @llvm.amdgcn.if.i32(i1 %22)
+  %88 = extractvalue { i1, i32 } %87, 0
+  %89 = extractvalue { i1, i32 } %87, 1
+  br i1 %88, label %90, label %95
+
+90:                                               ; preds = %85
+  %91 = extractelement <3 x i64> %7, i32 2
+  %92 = inttoptr i64 %91 to ptr addrspace(1)
+  %93 = sext i32 %21 to i64
+  %94 = getelementptr inbounds [4 x i8], ptr addrspace(1) %92, i64 %93
+  store float %86, ptr addrspace(1) %94, align 4, !tbaa !22, !alias.scope !28, !noalias !29
+  br label %95, !amdgpu.uniform !13
+
+95:                                               ; preds = %90, %85
+  call void @llvm.amdgcn.end.cf.i32(i32 %89)
+  ret void
+}
+*** IR Dump After DummyCGSCCPass (DummyCGSCCPass) ***; Function Attrs: mustprogress nofree norecurse nosync nounwind willreturn memory(argmem: readwrite)
+define protected amdgpu_kernel void @tiny_add(ptr addrspace(1) noalias noundef readonly captures(none) %0, ptr addrspace(1) noalias noundef readonly captures(none) %1, ptr addrspace(1) noalias noundef writeonly captures(none) %2, i32 noundef %3) local_unnamed_addr #0 {
+  %5 = call nonnull align 16 dereferenceable(288) ptr addrspace(4) @llvm.amdgcn.kernarg.segment.ptr()
+  %6 = bitcast ptr addrspace(4) %5 to ptr addrspace(4), !amdgpu.uniform !13
+  %7 = load <3 x i64>, ptr addrspace(4) %6, align 16, !invariant.load !13
+  %8 = extractelement <3 x i64> %7, i32 0
+  %9 = inttoptr i64 %8 to ptr addrspace(1)
+  %10 = extractelement <3 x i64> %7, i32 1
+  %11 = inttoptr i64 %10 to ptr addrspace(1)
+  %12 = getelementptr inbounds i8, ptr addrspace(4) %5, i64 24, !amdgpu.uniform !13
+  %13 = load i32, ptr addrspace(4) %12, align 8, !invariant.load !13, !noundef !13
+  %14 = tail call noundef i32 @llvm.amdgcn.workgroup.id.x()
+  %15 = tail call dereferenceable(256) ptr addrspace(4) @llvm.amdgcn.implicitarg.ptr()
+  %16 = getelementptr inbounds nuw i8, ptr addrspace(4) %15, i64 12, !amdgpu.uniform !13
+  %17 = load i16, ptr addrspace(4) %16, align 4, !tbaa !14, !range !16, !noalias !17
+  %18 = zext nneg i16 %17 to i32
+  %19 = mul i32 %14, %18
+  %20 = tail call noundef range(i32 0, 1024) i32 @llvm.amdgcn.workitem.id.x()
+  %21 = add i32 %19, %20
+  %22 = icmp slt i32 %21, %13
+  %23 = call { i1, i32 } @llvm.amdgcn.if.i32(i1 %22)
+  %24 = extractvalue { i1, i32 } %23, 0
+  %25 = extractvalue { i1, i32 } %23, 1
+  br i1 %24, label %26, label %34
+
+26:                                               ; preds = %4
+  %27 = sext i32 %21 to i64
+# *** IR Dump After AMDGPU DAG->DAG Pattern Instruction Selection (amdgpu-isel) ***:
+# Machine code for function tiny_add: IsSSA, TracksLiveness
+Function Live Ins: $vgpr0 in %19, $sgpr0_sgpr1 in %20, $ttmp9 in %22
+
+bb.0 (%ir-block.4):
+  successors: %bb.1(0x40000000), %bb.2(0x40000000); %bb.1(50.00%), %bb.2(50.00%)
+  liveins: $vgpr0, $sgpr0_sgpr1, $ttmp9
+  %22:sreg_32 = COPY $ttmp9
+  %20:sgpr_64(p4) = COPY $sgpr0_sgpr1
+  %19:vgpr_32(s32) = COPY $vgpr0
+  %23:sgpr_128 = S_LOAD_DWORDX4_IMM %20:sgpr_64(p4), 0, 0 :: (dereferenceable invariant load (s128) from %ir.6, addrspace 4)
+  %24:sreg_64_xexec = S_LOAD_DWORDX2_IMM %20:sgpr_64(p4), 16, 0 :: (dereferenceable invariant load (s64) from %ir.6 + 16, align 16, addrspace 4)
+  %25:sreg_32_xm0_xexec = S_LOAD_DWORD_IMM %20:sgpr_64(p4), 24, 0 :: (dereferenceable invariant load (s32) from %ir.12, align 8, addrspace 4)
+  %26:sreg_32_xm0_xexec = S_LOAD_DWORD_IMM %20:sgpr_64(p4), 44, 0 :: (dereferenceable invariant load (s32) from %ir.16, !tbaa !14, !noalias !17, addrspace 4)
+  %27:sreg_32 = COPY %24.sub1:sreg_64_xexec
+  %28:sreg_32 = COPY %24.sub0:sreg_64_xexec
+  %29:sreg_32 = COPY %23.sub3:sgpr_128
+  %30:sreg_32 = COPY %23.sub2:sgpr_128
+  %31:sreg_32 = COPY %23.sub1:sgpr_128
+  %32:sreg_32 = COPY %23.sub0:sgpr_128
+  %33:sgpr_192 = REG_SEQUENCE %32:sreg_32, %subreg.sub0, %31:sreg_32, %subreg.sub1, %30:sreg_32, %subreg.sub2, %29:sreg_32, %subreg.sub3, killed %28:sreg_32, %subreg.sub4, killed %27:sreg_32, %subreg.sub5
+  %0:sgpr_192 = COPY %33:sgpr_192
+  %34:sreg_64 = REG_SEQUENCE %32:sreg_32, %subreg.sub0, %31:sreg_32, %subreg.sub1
+  %1:sreg_64 = COPY %34:sreg_64
+  %35:sreg_64 = REG_SEQUENCE %30:sreg_32, %subreg.sub0, %29:sreg_32, %subreg.sub1
+  %2:sreg_64 = COPY %35:sreg_64
+  %3:sreg_32 = COPY %25:sreg_32_xm0_xexec
+  %36:sreg_32 = S_MOV_B32 65535
+  %37:sreg_32 = S_AND_B32 killed %26:sreg_32_xm0_xexec, killed %36:sreg_32, implicit-def dead $scc
+  %39:sreg_32 = IMPLICIT_DEF
+  %40:sreg_32 = IMPLICIT_DEF
+  %38:sreg_64 = REG_SEQUENCE %19:vgpr_32(s32), %subreg.sub0, killed %39:sreg_32, %subreg.sub1
+  %43:vreg_64 = COPY killed %38:sreg_64
+  %41:vreg_64, %42:sreg_32 = V_MAD_U64_U32_e64 %22:sreg_32, killed %37:sreg_32, %43:vreg_64, 0, implicit $exec
+  %4:vgpr_32 = COPY %41.sub0:vreg_64
+  %44:sreg_32 = V_CMP_LT_I32_e64 %4:vgpr_32, %25:sreg_32_xm0_xexec, implicit $exec
+  %5:vreg_1 = COPY %44:sreg_32
+  %21:vgpr_32 = V_MOV_B32_e32 0, implicit $exec
+  %6:sreg_32 = SI_IF %44:sreg_32, %bb.2, implicit-def dead $exec, implicit-def dead $scc, implicit $exec
+  S_BRANCH %bb.1
+
+bb.1 (%ir-block.26):
+; predecessors: %bb.0
+  successors: %bb.2(0x80000000); %bb.2(100.00%)
+
+  %45:vgpr_32 = V_ASHRREV_I32_e64 31, %4:vgpr_32, implicit $exec
+  %46:vgpr_32 = COPY killed %45:vgpr_32
+  %47:vreg_64 = REG_SEQUENCE %4:vgpr_32, %subreg.sub0, killed %46:vgpr_32, %subreg.sub1
+  %48:sreg_32 = S_MOV_B32 2
+  %49:vreg_64 = nsw V_LSHLREV_B64_pseudo_e64 killed %48:sreg_32, killed %47:vreg_64, implicit $exec
+  %50:vreg_64 = V_ADD_U64_PSEUDO %2:sreg_64, %49:vreg_64, implicit-def dead $vcc, implicit $exec
+  %51:vreg_64 = V_ADD_U64_PSEUDO %1:sreg_64, %49:vreg_64, implicit-def dead $vcc, implicit $exec
+  %52:vgpr_32 = GLOBAL_LOAD_DWORD killed %51:vreg_64, 0, 0, implicit $exec :: (load (s32) from %ir.29, !tbaa !22, !alias.scope !24, !noalias !25, addrspace 1)
+  %53:vgpr_32 = GLOBAL_LOAD_DWORD killed %50:vreg_64, 0, 0, implicit $exec :: (load (s32) from %ir.28, !tbaa !22, !alias.scope !26, !noalias !27, addrspace 1)
+  %54:vgpr_32 = V_MOV_B32_e32 0, implicit $exec
+  %7:vgpr_32 = contract nofpexcept V_FMAC_F32_e64 0, killed %52:vgpr_32, 0, killed %53:vgpr_32, 0, %54:vgpr_32(tied-def 0), 0, 0, implicit $mode, implicit $exec
+
+bb.2 (%ir-block.34):
+; predecessors: %bb.0, %bb.1
+  successors: %bb.3(0x40000000), %bb.4(0x40000000); %bb.3(50.00%), %bb.4(50.00%)
+
+  %8:vgpr_32 = PHI %21:vgpr_32, %bb.0, %7:vgpr_32, %bb.1
+  SI_END_CF %6:sreg_32, implicit-def dead $exec, implicit-def dead $scc, implicit $exec
+  %55:sreg_32 = S_MOV_B32 1
+  %56:vgpr_32 = nsw V_ADD_U32_e64 %4:vgpr_32, killed %55:sreg_32, 0, implicit $exec
+  %57:sreg_32 = V_CMP_LT_I32_e64 killed %56:vgpr_32, %3:sreg_32, implicit $exec
+  %9:sreg_32 = SI_IF killed %57:sreg_32, %bb.4, implicit-def dead $exec, implicit-def dead $scc, implicit $exec
+  S_BRANCH %bb.3
+
+bb.3 (%ir-block.41):
+; predecessors: %bb.2
+  successors: %bb.4(0x80000000); %bb.4(100.00%)
+
+  %58:vgpr_32 = V_ASHRREV_I32_e64 31, %4:vgpr_32, implicit $exec
+  %59:vgpr_32 = COPY killed %58:vgpr_32
+  %60:vreg_64 = REG_SEQUENCE %4:vgpr_32, %subreg.sub0, killed %59:vgpr_32, %subreg.sub1
+  %61:sreg_32 = S_MOV_B32 2
+  %62:vreg_64 = V_LSHLREV_B64_pseudo_e64 killed %61:sreg_32, killed %60:vreg_64, implicit $exec
+  %63:vreg_64 = V_ADD_U64_PSEUDO %2:sreg_64, %62:vreg_64, implicit-def dead $vcc, implicit $exec
+  %64:vreg_64 = V_ADD_U64_PSEUDO %1:sreg_64, %62:vreg_64, implicit-def dead $vcc, implicit $exec
+  %65:vgpr_32 = GLOBAL_LOAD_DWORD killed %64:vreg_64, 4, 0, implicit $exec :: (load (s32) from %ir.46, !tbaa !22, !alias.scope !24, !noalias !25, addrspace 1)
+  %66:vgpr_32 = GLOBAL_LOAD_DWORD killed %63:vreg_64, 4, 0, implicit $exec :: (load (s32) from %ir.44, !tbaa !22, !alias.scope !26, !noalias !27, addrspace 1)
+  %10:vgpr_32 = contract nofpexcept V_FMAC_F32_e64 0, killed %65:vgpr_32, 0, killed %66:vgpr_32, 0, %8:vgpr_32(tied-def 0), 0, 0, implicit $mode, implicit $exec
+
+bb.4 (%ir-block.51):
+; predecessors: %bb.2, %bb.3
+  successors: %bb.5(0x40000000), %bb.6(0x40000000); %bb.5(50.00%), %bb.6(50.00%)
+
+  %11:vgpr_32 = PHI %8:vgpr_32, %bb.2, %10:vgpr_32, %bb.3
+  SI_END_CF %9:sreg_32, implicit-def dead $exec, implicit-def dead $scc, implicit $exec
+  %67:sreg_32 = S_MOV_B32 2
+  %68:vgpr_32 = nsw V_ADD_U32_e64 %4:vgpr_32, killed %67:sreg_32, 0, implicit $exec
+  %69:sreg_32 = V_CMP_LT_I32_e64 killed %68:vgpr_32, %3:sreg_32, implicit $exec
+  %12:sreg_32 = SI_IF killed %69:sreg_32, %bb.6, implicit-def dead $exec, implicit-def dead $scc, implicit $exec
+  S_BRANCH %bb.5
+
+bb.5 (%ir-block.58):
+; predecessors: %bb.4
+  successors: %bb.6(0x80000000); %bb.6(100.00%)
+

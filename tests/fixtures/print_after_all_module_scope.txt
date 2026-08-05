@@ -1,0 +1,320 @@
+; *** IR Dump After SROAPass on alpha ***
+; ModuleID = 'two.hip.cpp'
+source_filename = "two.hip.cpp"
+target datalayout = "e-m:e-p:64:64-p1:64:64-p2:32:32-p3:32:32-p4:64:64-p5:32:32-p6:32:32-p7:160:256:256:32-p8:128:128:128:48-p9:192:256:256:32-i64:64-v16:16-v24:32-v32:32-v48:64-v96:128-v192:256-v256:256-v512:512-v1024:1024-v2048:2048-n32:64-S32-A5-G1-ni:7:8:9"
+target triple = "amdgcn-amd-amdhsa"
+
+@__hip_cuid_d81551d4dcec185d = addrspace(1) global i8 0
+@llvm.compiler.used = appending addrspace(1) global [1 x ptr] [ptr addrspacecast (ptr addrspace(1) @__hip_cuid_d81551d4dcec185d to ptr)], section "llvm.metadata"
+
+; Function Attrs: convergent mustprogress noreturn nounwind
+define weak void @__cxa_pure_virtual() #0 {
+  call void @llvm.trap()
+  unreachable
+}
+
+; Function Attrs: cold noreturn nounwind memory(inaccessiblemem: write)
+declare void @llvm.trap() #1
+
+; Function Attrs: convergent mustprogress noreturn nounwind
+define weak void @__cxa_deleted_virtual() #0 {
+  call void @llvm.trap()
+  unreachable
+}
+
+; Function Attrs: convergent mustprogress norecurse nounwind
+define protected amdgpu_kernel void @alpha(ptr addrspace(1) noundef %0) #2 {
+  %2 = ptrtoint ptr addrspace(1) %0 to i64
+  %3 = inttoptr i64 %2 to ptr
+  %4 = call i32 @llvm.amdgcn.workitem.id.x()
+  %5 = sext i32 %4 to i64
+  %6 = getelementptr inbounds float, ptr %3, i64 %5
+  %7 = load float, ptr %6, align 4, !tbaa !13
+  %8 = fmul contract float %7, 2.000000e+00
+  %9 = fadd contract float %8, 1.000000e+00
+  %10 = sext i32 %4 to i64
+  %11 = getelementptr inbounds float, ptr %3, i64 %10
+  store float %9, ptr %11, align 4, !tbaa !13
+  ret void
+}
+
+; Function Attrs: mustprogress nocallback nofree nosync nounwind willreturn memory(argmem: readwrite)
+declare void @llvm.lifetime.start.p5(ptr addrspace(5) captures(none)) #3
+
+; Function Attrs: mustprogress nocallback nofree nosync nounwind speculatable willreturn memory(none)
+declare noundef range(i32 0, 1024) i32 @llvm.amdgcn.workitem.id.x() #4
+
+; Function Attrs: mustprogress nocallback nofree nosync nounwind willreturn memory(argmem: readwrite)
+declare void @llvm.lifetime.end.p5(ptr addrspace(5) captures(none)) #3
+
+; Function Attrs: convergent mustprogress norecurse nounwind
+define protected amdgpu_kernel void @beta(ptr addrspace(1) noundef %0) #2 {
+  %2 = alloca ptr, align 8, addrspace(5)
+  %3 = alloca ptr, align 8, addrspace(5)
+  %4 = alloca i32, align 4, addrspace(5)
+  %5 = addrspacecast ptr addrspace(5) %2 to ptr
+  %6 = addrspacecast ptr addrspace(5) %3 to ptr
+  %7 = addrspacecast ptr addrspace(5) %4 to ptr
+  store ptr addrspace(1) %0, ptr %5, align 8
+  %8 = load ptr, ptr %5, align 8, !tbaa !15
+  store ptr %8, ptr %6, align 8, !tbaa !15
+  call void @llvm.lifetime.start.p5(ptr addrspace(5) %4) #5
+  %9 = call i32 @llvm.amdgcn.workitem.id.x()
+  store i32 %9, ptr %7, align 4, !tbaa !4
+  %10 = load ptr, ptr %6, align 8, !tbaa !15
+  %11 = load i32, ptr %7, align 4, !tbaa !4
+  %12 = sext i32 %11 to i64
+  %13 = getelementptr inbounds float, ptr %10, i64 %12
+  %14 = load float, ptr %13, align 4, !tbaa !13
+  %15 = fsub contract float %14, 3.000000e+00
+  %16 = load ptr, ptr %6, align 8, !tbaa !15
+  %17 = load i32, ptr %7, align 4, !tbaa !4
+  %18 = sext i32 %17 to i64
+  %19 = getelementptr inbounds float, ptr %16, i64 %18
+  store float %15, ptr %19, align 4, !tbaa !13
+  call void @llvm.lifetime.end.p5(ptr addrspace(5) %4) #5
+  ret void
+}
+
+attributes #0 = { convergent mustprogress noreturn nounwind "no-trapping-math"="true" "stack-protector-buffer-size"="8" "target-cpu"="gfx1201" "uniform-work-group-size" }
+attributes #1 = { cold noreturn nounwind memory(inaccessiblemem: write) }
+attributes #2 = { convergent mustprogress norecurse nounwind "amdgpu-flat-work-group-size"="1,1024" "no-trapping-math"="true" "stack-protector-buffer-size"="8" "target-cpu"="gfx1201" "uniform-work-group-size" }
+attributes #3 = { mustprogress nocallback nofree nosync nounwind willreturn memory(argmem: readwrite) }
+attributes #4 = { mustprogress nocallback nofree nosync nounwind speculatable willreturn memory(none) }
+attributes #5 = { nounwind }
+
+!llvm.module.flags = !{!0, !1, !2}
+!llvm.ident = !{!3}
+!llvm.errno.tbaa = !{!4, !8}
+!opencl.ocl.version = !{!12}
+
+!0 = !{i32 1, !"amdhsa_code_object_version", i32 600}
+!1 = !{i32 1, !"amdgpu_printf_kind", !"hostcall"}
+!2 = !{i32 8, !"PIC Level", i32 2}
+!3 = !{!"AMD clang version 23.0.0git (https://github.com/ROCm/llvm-project.git 43215c73116c407735c85a180d174f718798c328+PATCHED:2506c552d8428e2cc1778bef048b20f818e06bb3)"}
+!4 = !{!5, !5, i64 0}
+!5 = !{!"int", !6, i64 0}
+!6 = !{!"omnipotent char", !7, i64 0}
+!7 = !{!"Simple C++ TBAA"}
+!8 = !{!9, !9, i64 0}
+!9 = !{!"int", !10, i64 0}
+!10 = !{!"omnipotent char", !11, i64 0}
+!11 = !{!"Simple C/C++ TBAA"}
+!12 = !{i32 2, i32 0}
+!13 = !{!14, !14, i64 0}
+!14 = !{!"float", !6, i64 0}
+!15 = !{!16, !16, i64 0}
+!16 = !{!"p1 float", !17, i64 0}
+!17 = !{!"any pointer", !6, i64 0}
+; *** IR Dump After EarlyCSEPass on alpha ***
+; ModuleID = 'two.hip.cpp'
+source_filename = "two.hip.cpp"
+target datalayout = "e-m:e-p:64:64-p1:64:64-p2:32:32-p3:32:32-p4:64:64-p5:32:32-p6:32:32-p7:160:256:256:32-p8:128:128:128:48-p9:192:256:256:32-i64:64-v16:16-v24:32-v32:32-v48:64-v96:128-v192:256-v256:256-v512:512-v1024:1024-v2048:2048-n32:64-S32-A5-G1-ni:7:8:9"
+target triple = "amdgcn-amd-amdhsa"
+
+@__hip_cuid_d81551d4dcec185d = addrspace(1) global i8 0
+@llvm.compiler.used = appending addrspace(1) global [1 x ptr] [ptr addrspacecast (ptr addrspace(1) @__hip_cuid_d81551d4dcec185d to ptr)], section "llvm.metadata"
+
+; Function Attrs: convergent mustprogress noreturn nounwind
+define weak void @__cxa_pure_virtual() #0 {
+  call void @llvm.trap()
+  unreachable
+}
+
+; Function Attrs: cold noreturn nounwind memory(inaccessiblemem: write)
+declare void @llvm.trap() #1
+
+; Function Attrs: convergent mustprogress noreturn nounwind
+define weak void @__cxa_deleted_virtual() #0 {
+  call void @llvm.trap()
+  unreachable
+}
+
+; Function Attrs: convergent mustprogress norecurse nounwind
+define protected amdgpu_kernel void @alpha(ptr addrspace(1) noundef %0) #2 {
+  %2 = ptrtoint ptr addrspace(1) %0 to i64
+  %3 = inttoptr i64 %2 to ptr
+  %4 = call i32 @llvm.amdgcn.workitem.id.x()
+  %5 = sext i32 %4 to i64
+  %6 = getelementptr inbounds float, ptr %3, i64 %5
+  %7 = load float, ptr %6, align 4, !tbaa !13
+  %8 = fmul contract float %7, 2.000000e+00
+  %9 = fadd contract float %8, 1.000000e+00
+  store float %9, ptr %6, align 4, !tbaa !13
+  ret void
+}
+
+; Function Attrs: mustprogress nocallback nofree nosync nounwind willreturn memory(argmem: readwrite)
+declare void @llvm.lifetime.start.p5(ptr addrspace(5) captures(none)) #3
+
+; Function Attrs: mustprogress nocallback nofree nosync nounwind speculatable willreturn memory(none)
+declare noundef range(i32 0, 1024) i32 @llvm.amdgcn.workitem.id.x() #4
+
+; Function Attrs: mustprogress nocallback nofree nosync nounwind willreturn memory(argmem: readwrite)
+declare void @llvm.lifetime.end.p5(ptr addrspace(5) captures(none)) #3
+
+; Function Attrs: convergent mustprogress norecurse nounwind
+define protected amdgpu_kernel void @beta(ptr addrspace(1) noundef %0) #2 {
+  %2 = alloca ptr, align 8, addrspace(5)
+  %3 = alloca ptr, align 8, addrspace(5)
+  %4 = alloca i32, align 4, addrspace(5)
+  %5 = addrspacecast ptr addrspace(5) %2 to ptr
+  %6 = addrspacecast ptr addrspace(5) %3 to ptr
+  %7 = addrspacecast ptr addrspace(5) %4 to ptr
+  store ptr addrspace(1) %0, ptr %5, align 8
+  %8 = load ptr, ptr %5, align 8, !tbaa !15
+  store ptr %8, ptr %6, align 8, !tbaa !15
+  call void @llvm.lifetime.start.p5(ptr addrspace(5) %4) #5
+  %9 = call i32 @llvm.amdgcn.workitem.id.x()
+  store i32 %9, ptr %7, align 4, !tbaa !4
+  %10 = load ptr, ptr %6, align 8, !tbaa !15
+  %11 = load i32, ptr %7, align 4, !tbaa !4
+  %12 = sext i32 %11 to i64
+  %13 = getelementptr inbounds float, ptr %10, i64 %12
+  %14 = load float, ptr %13, align 4, !tbaa !13
+  %15 = fsub contract float %14, 3.000000e+00
+  %16 = load ptr, ptr %6, align 8, !tbaa !15
+  %17 = load i32, ptr %7, align 4, !tbaa !4
+  %18 = sext i32 %17 to i64
+  %19 = getelementptr inbounds float, ptr %16, i64 %18
+  store float %15, ptr %19, align 4, !tbaa !13
+  call void @llvm.lifetime.end.p5(ptr addrspace(5) %4) #5
+  ret void
+}
+
+attributes #0 = { convergent mustprogress noreturn nounwind "no-trapping-math"="true" "stack-protector-buffer-size"="8" "target-cpu"="gfx1201" "uniform-work-group-size" }
+attributes #1 = { cold noreturn nounwind memory(inaccessiblemem: write) }
+attributes #2 = { convergent mustprogress norecurse nounwind "amdgpu-flat-work-group-size"="1,1024" "no-trapping-math"="true" "stack-protector-buffer-size"="8" "target-cpu"="gfx1201" "uniform-work-group-size" }
+attributes #3 = { mustprogress nocallback nofree nosync nounwind willreturn memory(argmem: readwrite) }
+attributes #4 = { mustprogress nocallback nofree nosync nounwind speculatable willreturn memory(none) }
+attributes #5 = { nounwind }
+
+!llvm.module.flags = !{!0, !1, !2}
+!llvm.ident = !{!3}
+!llvm.errno.tbaa = !{!4, !8}
+!opencl.ocl.version = !{!12}
+
+!0 = !{i32 1, !"amdhsa_code_object_version", i32 600}
+!1 = !{i32 1, !"amdgpu_printf_kind", !"hostcall"}
+!2 = !{i32 8, !"PIC Level", i32 2}
+!3 = !{!"AMD clang version 23.0.0git (https://github.com/ROCm/llvm-project.git 43215c73116c407735c85a180d174f718798c328+PATCHED:2506c552d8428e2cc1778bef048b20f818e06bb3)"}
+!4 = !{!5, !5, i64 0}
+!5 = !{!"int", !6, i64 0}
+!6 = !{!"omnipotent char", !7, i64 0}
+!7 = !{!"Simple C++ TBAA"}
+!8 = !{!9, !9, i64 0}
+!9 = !{!"int", !10, i64 0}
+!10 = !{!"omnipotent char", !11, i64 0}
+!11 = !{!"Simple C/C++ TBAA"}
+!12 = !{i32 2, i32 0}
+!13 = !{!14, !14, i64 0}
+!14 = !{!"float", !6, i64 0}
+!15 = !{!16, !16, i64 0}
+!16 = !{!"p1 float", !17, i64 0}
+!17 = !{!"any pointer", !6, i64 0}
+; *** IR Dump After CallSiteSplittingPass on alpha ***
+; ModuleID = 'two.hip.cpp'
+source_filename = "two.hip.cpp"
+target datalayout = "e-m:e-p:64:64-p1:64:64-p2:32:32-p3:32:32-p4:64:64-p5:32:32-p6:32:32-p7:160:256:256:32-p8:128:128:128:48-p9:192:256:256:32-i64:64-v16:16-v24:32-v32:32-v48:64-v96:128-v192:256-v256:256-v512:512-v1024:1024-v2048:2048-n32:64-S32-A5-G1-ni:7:8:9"
+target triple = "amdgcn-amd-amdhsa"
+
+@__hip_cuid_d81551d4dcec185d = addrspace(1) global i8 0
+@llvm.compiler.used = appending addrspace(1) global [1 x ptr] [ptr addrspacecast (ptr addrspace(1) @__hip_cuid_d81551d4dcec185d to ptr)], section "llvm.metadata"
+
+; Function Attrs: convergent mustprogress noreturn nounwind
+define weak void @__cxa_pure_virtual() #0 {
+  call void @llvm.trap()
+  unreachable
+}
+
+; Function Attrs: cold noreturn nounwind memory(inaccessiblemem: write)
+declare void @llvm.trap() #1
+
+; Function Attrs: convergent mustprogress noreturn nounwind
+define weak void @__cxa_deleted_virtual() #0 {
+  call void @llvm.trap()
+  unreachable
+}
+
+; Function Attrs: convergent mustprogress norecurse nounwind
+define protected amdgpu_kernel void @alpha(ptr addrspace(1) noundef %0) #2 {
+  %2 = ptrtoint ptr addrspace(1) %0 to i64
+  %3 = inttoptr i64 %2 to ptr
+  %4 = call i32 @llvm.amdgcn.workitem.id.x()
+  %5 = sext i32 %4 to i64
+  %6 = getelementptr inbounds float, ptr %3, i64 %5
+  %7 = load float, ptr %6, align 4, !tbaa !13
+  %8 = fmul contract float %7, 2.000000e+00
+  %9 = fadd contract float %8, 1.000000e+00
+  store float %9, ptr %6, align 4, !tbaa !13
+  ret void
+}
+
+; Function Attrs: mustprogress nocallback nofree nosync nounwind willreturn memory(argmem: readwrite)
+declare void @llvm.lifetime.start.p5(ptr addrspace(5) captures(none)) #3
+
+; Function Attrs: mustprogress nocallback nofree nosync nounwind speculatable willreturn memory(none)
+declare noundef range(i32 0, 1024) i32 @llvm.amdgcn.workitem.id.x() #4
+
+; Function Attrs: mustprogress nocallback nofree nosync nounwind willreturn memory(argmem: readwrite)
+declare void @llvm.lifetime.end.p5(ptr addrspace(5) captures(none)) #3
+
+; Function Attrs: convergent mustprogress norecurse nounwind
+define protected amdgpu_kernel void @beta(ptr addrspace(1) noundef %0) #2 {
+  %2 = alloca ptr, align 8, addrspace(5)
+  %3 = alloca ptr, align 8, addrspace(5)
+  %4 = alloca i32, align 4, addrspace(5)
+  %5 = addrspacecast ptr addrspace(5) %2 to ptr
+  %6 = addrspacecast ptr addrspace(5) %3 to ptr
+  %7 = addrspacecast ptr addrspace(5) %4 to ptr
+  store ptr addrspace(1) %0, ptr %5, align 8
+  %8 = load ptr, ptr %5, align 8, !tbaa !15
+  store ptr %8, ptr %6, align 8, !tbaa !15
+  call void @llvm.lifetime.start.p5(ptr addrspace(5) %4) #5
+  %9 = call i32 @llvm.amdgcn.workitem.id.x()
+  store i32 %9, ptr %7, align 4, !tbaa !4
+  %10 = load ptr, ptr %6, align 8, !tbaa !15
+  %11 = load i32, ptr %7, align 4, !tbaa !4
+  %12 = sext i32 %11 to i64
+  %13 = getelementptr inbounds float, ptr %10, i64 %12
+  %14 = load float, ptr %13, align 4, !tbaa !13
+  %15 = fsub contract float %14, 3.000000e+00
+  %16 = load ptr, ptr %6, align 8, !tbaa !15
+  %17 = load i32, ptr %7, align 4, !tbaa !4
+  %18 = sext i32 %17 to i64
+  %19 = getelementptr inbounds float, ptr %16, i64 %18
+  store float %15, ptr %19, align 4, !tbaa !13
+  call void @llvm.lifetime.end.p5(ptr addrspace(5) %4) #5
+  ret void
+}
+
+attributes #0 = { convergent mustprogress noreturn nounwind "no-trapping-math"="true" "stack-protector-buffer-size"="8" "target-cpu"="gfx1201" "uniform-work-group-size" }
+attributes #1 = { cold noreturn nounwind memory(inaccessiblemem: write) }
+attributes #2 = { convergent mustprogress norecurse nounwind "amdgpu-flat-work-group-size"="1,1024" "no-trapping-math"="true" "stack-protector-buffer-size"="8" "target-cpu"="gfx1201" "uniform-work-group-size" }
+attributes #3 = { mustprogress nocallback nofree nosync nounwind willreturn memory(argmem: readwrite) }
+attributes #4 = { mustprogress nocallback nofree nosync nounwind speculatable willreturn memory(none) }
+attributes #5 = { nounwind }
+
+!llvm.module.flags = !{!0, !1, !2}
+!llvm.ident = !{!3}
+!llvm.errno.tbaa = !{!4, !8}
+!opencl.ocl.version = !{!12}
+
+!0 = !{i32 1, !"amdhsa_code_object_version", i32 600}
+!1 = !{i32 1, !"amdgpu_printf_kind", !"hostcall"}
+!2 = !{i32 8, !"PIC Level", i32 2}
+!3 = !{!"AMD clang version 23.0.0git (https://github.com/ROCm/llvm-project.git 43215c73116c407735c85a180d174f718798c328+PATCHED:2506c552d8428e2cc1778bef048b20f818e06bb3)"}
+!4 = !{!5, !5, i64 0}
+!5 = !{!"int", !6, i64 0}
+!6 = !{!"omnipotent char", !7, i64 0}
+!7 = !{!"Simple C++ TBAA"}
+!8 = !{!9, !9, i64 0}
+!9 = !{!"int", !10, i64 0}
+!10 = !{!"omnipotent char", !11, i64 0}
+!11 = !{!"Simple C/C++ TBAA"}
+!12 = !{i32 2, i32 0}
+!13 = !{!14, !14, i64 0}
+!14 = !{!"float", !6, i64 0}
+!15 = !{!16, !16, i64 0}
+!16 = !{!"p1 float", !17, i64 0}
+!17 = !{!"any pointer", !6, i64 0}
