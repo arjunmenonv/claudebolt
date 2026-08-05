@@ -1,0 +1,103 @@
+"""Command-line entry point: ``python3 -m claudebolt``."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from . import collect as collect_mod
+from . import serve as serve_mod
+from .backends import backend_names, get_backend
+from .backends.base import ClaudeboltError, Opts
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(
+        prog="claudebolt",
+        description="Godbolt-style IR / assembly explorer for HIP and MLIR compilers",
+    )
+    ap.add_argument("--source", required=True, help="kernel source file to analyse")
+    ap.add_argument(
+        "--backend",
+        default="hip",
+        choices=backend_names(),
+        help="collection backend (default: hip)",
+    )
+    ap.add_argument("--arch", default=None, help="GPU arch, e.g. gfx1201 (overrides the project)")
+    ap.add_argument("--std", default=None, help="C++ standard, e.g. c++17")
+    ap.add_argument("--opt", dest="opt_level", default=None, help="optimisation level, e.g. -O3")
+    ap.add_argument("-I", "--include", dest="include_dirs", action="append", default=[])
+    ap.add_argument("-D", "--define", dest="defines", action="append", default=[])
+    ap.add_argument("--flag", dest="extra_flags", action="append", default=[],
+                    help="extra compiler flag (repeatable)")
+    ap.add_argument("--compile-commands", default=None, help="path to compile_commands.json")
+    ap.add_argument("--config", dest="project_config", default=None, help="path to claudebolt.toml")
+    ap.add_argument("--kernel", dest="kernel_name", default=None, help="kernel symbol of interest")
+    ap.add_argument("--filter-funcs", default=None,
+                    help="limit -print-after-all output to these functions")
+    ap.add_argument("--artifacts", default=None, help="artifacts root (default: ./artifacts)")
+    ap.add_argument("--run-name", default=None, help="artifact subdirectory name")
+    ap.add_argument("--no-viewer", action="store_true", help="skip viewer.html generation")
+    ap.add_argument("--no-mca", action="store_true", help="skip llvm-mca")
+    ap.add_argument("--no-disasm", action="store_true", help="skip llvm-objdump disassembly")
+    ap.add_argument("--no-passes", action="store_true", help="skip the -print-after-all dump")
+    ap.add_argument("--no-module-scope", action="store_true",
+                    help="print only the pass's own scope instead of the whole module")
+    ap.add_argument("--block-threads", type=int, default=None,
+                    help="threads per block used for the occupancy estimate")
+    ap.add_argument("--timeout", type=int, default=900, help="per-compile timeout in seconds")
+    ap.add_argument("--serve", nargs="?", type=int, const=8089, default=None,
+                    metavar="PORT", help="serve the artifacts directory after collecting")
+    return ap
+
+
+def opts_from_args(args: argparse.Namespace) -> Opts:
+    return Opts(
+        source=Path(args.source),
+        arch=args.arch,
+        std=args.std,
+        opt_level=args.opt_level,
+        include_dirs=list(args.include_dirs),
+        defines=list(args.defines),
+        extra_flags=list(args.extra_flags),
+        compile_commands=Path(args.compile_commands) if args.compile_commands else None,
+        project_config=Path(args.project_config) if args.project_config else None,
+        filter_funcs=args.filter_funcs,
+        kernel_name=args.kernel_name,
+        run_mca=not args.no_mca,
+        run_disasm=not args.no_disasm,
+        run_passes=not args.no_passes,
+        timeout=args.timeout,
+        backend_options={
+            "module_scope": not args.no_module_scope,
+            "block_threads": args.block_threads,
+        },
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv if argv is not None else sys.argv[1:])
+    try:
+        backend = get_backend(args.backend)
+        result = collect_mod.run(
+            backend,
+            opts_from_args(args),
+            artifacts_root=collect_mod.resolve_artifacts_root(args.artifacts),
+            run_name=args.run_name,
+            make_viewer=not args.no_viewer,
+        )
+    except ClaudeboltError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    print(result.summary())
+    if result.viewer:
+        print(f"viewer: {result.viewer}")
+    if args.serve is not None:
+        return serve_mod.main([str(args.serve), "--artifacts", str(result.run_dir.parent)])
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

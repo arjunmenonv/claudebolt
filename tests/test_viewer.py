@@ -1,0 +1,224 @@
+"""Viewer-generation tests (DESIGN.md §10.3, M3).
+
+Golden-file style: these assert *structure and invariants*, never exact bytes,
+so cosmetic template tweaks don't spuriously fail (§10.5).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+
+import pytest
+
+from claudebolt import collect, viewer
+from claudebolt.backends.base import ClaudeboltError, Opts, RawDumps
+
+from .test_collect import SMALL_LLVM_DUMP, SMALL_MLIR_DUMP, FakeBackend, TritonishBackend
+
+
+@pytest.fixture
+def hip_run(tmp_path):
+    src = tmp_path / "k.cpp"
+    src.write_text("__global__ void k() {}\n")
+    return collect.run(
+        FakeBackend(), Opts(source=src), artifacts_root=tmp_path / "a", run_name="r"
+    )
+
+
+@pytest.fixture
+def triton_run(tmp_path):
+    src = tmp_path / "k.py"
+    src.write_text("# triton kernel\n")
+    return collect.run(
+        TritonishBackend(), Opts(source=src), artifacts_root=tmp_path / "a", run_name="t"
+    )
+
+
+# --------------------------------------------------------------------------
+
+
+def test_self_contained_html(hip_run):
+    html = (hip_run.run_dir / "viewer.html").read_text()
+    assert html.startswith("<!DOCTYPE html>")
+    # no element pulls anything over the network
+    for m in re.finditer(r'(?:src|href)\s*=\s*"([^"]*)"', html):
+        url = m.group(1)
+        assert not url.startswith(("http://", "https://", "//")), url
+    assert "<style>" in html and "<script>" in html
+    assert "cdn" not in html.lower()
+
+
+def test_generated_into_the_run_dir_by_default(hip_run):
+    assert hip_run.viewer == hip_run.run_dir / "viewer.html"
+    assert hip_run.viewer.is_file()
+
+
+def test_all_passes_listed(hip_run):
+    model = viewer.build_model(hip_run.run_dir)
+    n_files = len(list(hip_run.run_dir.glob("[0-9][0-9][0-9]_*")))
+    assert n_files == 2
+    assert len(model["passes"]) == n_files
+    assert [p["pass_name"] for p in model["passes"]] == ["AlphaPass", "BetaPass"]
+    assert [p["order"] for p in model["passes"]] == [1, 2]
+    # the pass bodies survive into the embedded model
+    assert "ret void" in model["passes"][0]["content"]
+    assert "// Pass:" not in model["passes"][0]["content"]
+
+
+def test_diff_marks_changed_passes(hip_run):
+    model = viewer.build_model(hip_run.run_dir)
+    assert [p["changed"] for p in model["passes"]] == [True, True]
+
+    # a dump whose second pass is a no-op
+    dumps = RawDumps(
+        backend="fake",
+        ir_levels=["llvm"],
+        kernel_name="k",
+        level_ext={"llvm": "ll"},
+        raw_pass_dump=SMALL_LLVM_DUMP
+        + "; *** IR Dump After GammaPass on k ***\ndefine void @k() {\n  unreachable\n}\n",
+    )
+    run = collect.write_artifacts(dumps, hip_run.run_dir.parent, run_name="r2")
+    model = viewer.build_model(run.run_dir)
+    assert [p["changed"] for p in model["passes"]] == [True, True, False]
+
+
+def test_stage_tabs_present(hip_run):
+    model = viewer.build_model(hip_run.run_dir)
+    assert [s["ext"] for s in model["stages"]] == ["ll", "s", "disasm"]
+    assert [s["label"] for s in model["stages"]] == ["LLVM IR", "GCN ASM", "Disassembly"]
+    html = (hip_run.run_dir / "viewer.html").read_text()
+    assert "GCN ASM" in html
+
+
+def test_absent_stage_tab_when_file_missing(hip_run):
+    (hip_run.run_dir / "stage_final.disasm").unlink()
+    model = viewer.build_model(hip_run.run_dir)
+    assert [s["ext"] for s in model["stages"]] == ["ll", "s"]
+    assert "disasm" not in [s["ext"] for s in model["stages"]]
+
+
+def test_mca_tab_data(hip_run):
+    model = viewer.build_model(hip_run.run_dir)
+    assert model["mca"]["available"] is True
+    assert model["mca"]["summary"]["total_cycles"] == 10
+
+
+def test_mca_unavailable_is_carried_through(tmp_path):
+    dumps = RawDumps(
+        backend="fake",
+        ir_levels=["llvm"],
+        kernel_name="k",
+        mca={"available": False, "reason": "no scheduling model"},
+    )
+    run = collect.write_artifacts(dumps, tmp_path / "a", run_name="r")
+    model = viewer.build_model(run.run_dir)
+    assert model["mca"]["available"] is False
+    assert "MCA model unavailable" in (run.run_dir / "viewer.html").read_text()
+
+
+def test_ir_level_filters_from_backend(hip_run, triton_run):
+    hip_model = viewer.build_model(hip_run.run_dir)
+    assert hip_model["levels"] == ["llvm"]  # only levels that actually produced passes
+    assert hip_model["level_labels"]["llvm"] == "LLVM IR"
+
+    tri_model = viewer.build_model(triton_run.run_dir)
+    assert tri_model["backend"] == "tritonish"
+    # the Triton-ish backend advertises three levels; nothing is hard-coded
+    assert json.loads((triton_run.run_dir / "run.json").read_text())["ir_levels"] == [
+        "ttir",
+        "ttgir",
+        "llir",
+    ]
+    assert tri_model["levels"] != hip_model["levels"]
+
+
+def test_levels_reflect_a_multi_level_dump(tmp_path):
+    dump = (
+        "; *** IR Dump After InstCombinePass on k ***\ndefine void @k() { ret void }\n"
+        "# *** IR Dump After SI Memory Legalizer (si-memory-legalizer) ***:\n"
+        "bb.0:\n  S_ENDPGM 0\n"
+    )
+    dumps = RawDumps(
+        backend="hip",
+        ir_levels=["llvm", "mir"],
+        kernel_name="k",
+        level_ext={"llvm": "ll", "mir": "mir"},
+        raw_pass_dump=dump,
+    )
+    run = collect.write_artifacts(dumps, tmp_path / "a", run_name="r")
+    model = viewer.build_model(run.run_dir)
+    assert model["levels"] == ["llvm", "mir"]
+    assert sorted(model["level_labels"].values()) == ["LLVM IR", "Machine IR"]
+    html = (run.run_dir / "viewer.html").read_text()
+    assert "Machine IR" in html
+
+
+def test_resources_banner_data(hip_run, kernel_asm):
+    from claudebolt import resources as R
+
+    dumps = RawDumps(
+        backend="hip",
+        ir_levels=["llvm"],
+        kernel_name="tiny_add",
+        stages={"s": kernel_asm},
+        resources=R.collect_resources(kernel_asm),
+    )
+    run = collect.write_artifacts(dumps, hip_run.run_dir.parent, run_name="res")
+    model = viewer.build_model(run.run_dir)
+    k = model["resources"]["kernels"][0]
+    assert k["name"] == "tiny_add"
+    assert k["vgpr"] == 7
+    assert "waves_per_simd" in k["occupancy"]
+
+
+def test_html_escapes_embedded_script_tags(tmp_path):
+    """IR containing '</script>' must not break out of the data block."""
+    dumps = RawDumps(
+        backend="fake",
+        ir_levels=["llvm"],
+        kernel_name="k",
+        level_ext={"llvm": "ll"},
+        raw_pass_dump='; *** IR Dump After P on k ***\n; note </script><script>bad()</script>\n',
+    )
+    run = collect.write_artifacts(dumps, tmp_path / "a", run_name="r")
+    html = (run.run_dir / "viewer.html").read_text()
+    # only `</script>` can terminate the block, and every embedded one is escaped
+    assert r"<\/script>" in html
+    assert html.count("</script>") == 2  # exactly the two the template emits
+
+
+def test_passtable_and_log_tabs(hip_run):
+    model = viewer.build_model(hip_run.run_dir)
+    assert "AlphaPass" in model["passes_txt"]
+    assert "hipcc" in model["compile_log"]
+
+
+def test_build_model_on_a_bare_directory(tmp_path):
+    d = tmp_path / "empty"
+    d.mkdir()
+    model = viewer.build_model(d)
+    assert model["passes"] == [] and model["stages"] == []
+    assert viewer.render_html(model).startswith("<!DOCTYPE html>")
+
+
+def test_build_model_on_a_missing_directory(tmp_path):
+    with pytest.raises(ClaudeboltError, match="artifact directory not found"):
+        viewer.build_model(tmp_path / "nope")
+
+
+def test_viewer_cli(hip_run, tmp_path, capsys):
+    out = tmp_path / "custom.html"
+    assert viewer.main([str(hip_run.run_dir), "--output", str(out)]) == 0
+    assert out.is_file()
+    assert "wrote" in capsys.readouterr().out
+
+    assert viewer.main([str(tmp_path / "nope")]) == 1
+    assert "error:" in capsys.readouterr().out
+
+
+def test_mlir_dump_renders(triton_run):
+    model = viewer.build_model(triton_run.run_dir)
+    assert len(model["passes"]) == SMALL_MLIR_DUMP.count("IR Dump Before")
+    assert viewer.render_html(model).count("<!DOCTYPE html>") == 1

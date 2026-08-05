@@ -9,6 +9,7 @@ layout it produces.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -87,6 +88,8 @@ class RawDumps:
     mca: dict[str, Any] | None = None
     level_ext: dict[str, str] = field(default_factory=dict)
     meta: dict[str, Any] = field(default_factory=dict)
+    #: optional in-place refinement of `PassEntry.level` (see `parse_passes`)
+    level_classifier: Callable[[list], None] | None = None
 
     def ext_for_level(self, level: str) -> str:
         """File extension used for per-pass files at `level`."""

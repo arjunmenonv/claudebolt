@@ -1,0 +1,200 @@
+"""Drive a `Backend` and write the on-disk artifact layout (DESIGN.md §5).
+
+    artifacts/<name>_<ts>/
+    ├── raw_pass_dump.txt
+    ├── compile_log.txt
+    ├── COMPILER_PASSES.txt
+    ├── 001_llvm_<Pass>.ll ...
+    ├── stage_final.ll / .s / .disasm / .mca
+    ├── resources.json
+    ├── run.json
+    └── viewer.html
+    artifacts/latest -> <name>_<ts>
+
+Nothing in here knows about hipcc, Triton or MLIR — it only consumes the
+`RawDumps` contract, which is what makes adding a backend a self-contained task.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from . import parse_passes
+from .backends.base import Backend, ClaudeboltError, Opts, RawDumps
+
+#: file extension -> human label for the viewer's Stages tab
+STAGE_LABELS = {
+    "ll": "LLVM IR",
+    "s": "GCN ASM",
+    "disasm": "Disassembly",
+    "mca": "llvm-mca",
+    "ttir": "TTIR",
+    "ttgir": "TTGIR",
+    "tileir": "TileIR",
+    "llir": "LLIR",
+    "ptx": "PTX",
+    "sass": "SASS",
+}
+
+#: preferred left-to-right order of the Stages tab
+STAGE_ORDER = ["ttir", "tileir", "ttgir", "llir", "ll", "s", "ptx", "sass", "disasm", "mca"]
+
+
+@dataclass
+class RunResult:
+    """Where a run landed and what it produced."""
+
+    run_dir: Path
+    latest: Path
+    passes: list[parse_passes.PassEntry] = field(default_factory=list)
+    stages: list[str] = field(default_factory=list)
+    dumps: RawDumps | None = None
+    viewer: Path | None = None
+
+    def summary(self) -> str:
+        return (
+            f"{len(self.passes)} passes, "
+            f"stages: {', '.join(self.stages) or 'none'} -> {self.run_dir}"
+        )
+
+
+def _timestamp() -> str:
+    return time.strftime("%Y%m%d_%H%M%S")
+
+
+def update_latest_symlink(artifacts_root: Path, run_dir: Path) -> Path:
+    """Point ``artifacts/latest`` at `run_dir` using a *relative* link.
+
+    The link has to be relative so the no-cache HTTP server (which is rooted at
+    `artifacts/`) can follow it.
+    """
+    latest = Path(artifacts_root) / "latest"
+    if latest.is_symlink() or latest.exists():
+        if latest.is_symlink() or latest.is_file():
+            latest.unlink()
+        else:
+            raise ClaudeboltError(f"{latest} exists and is not a symlink; refusing to replace it")
+    latest.symlink_to(Path(run_dir).name)
+    return latest
+
+
+def sort_stages(exts: list[str]) -> list[str]:
+    return sorted(exts, key=lambda e: (STAGE_ORDER.index(e) if e in STAGE_ORDER else 99, e))
+
+
+def write_artifacts(
+    dumps: RawDumps,
+    artifacts_root: Path | str,
+    run_name: str | None = None,
+    make_viewer: bool = True,
+) -> RunResult:
+    """Write one `RawDumps` bundle out as a complete artifact directory."""
+    artifacts_root = Path(artifacts_root)
+    artifacts_root.mkdir(parents=True, exist_ok=True)
+
+    name = run_name or f"{dumps.kernel_name}_{_timestamp()}"
+    run_dir = artifacts_root / name
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    (run_dir / "raw_pass_dump.txt").write_text(dumps.raw_pass_dump or "")
+    (run_dir / "compile_log.txt").write_text(dumps.compile_log or "")
+
+    entries: list[parse_passes.PassEntry] = []
+    if dumps.raw_pass_dump.strip():
+        try:
+            entries = parse_passes.split_dump(
+                dumps.raw_pass_dump,
+                run_dir,
+                fmt=dumps.pass_dump_format,
+                kernel_name=dumps.kernel_name,
+                level_ext=dumps.level_ext or None,
+                filter_func=dumps.meta.get("filter_func"),
+                classify_levels=dumps.level_classifier,
+            )
+        except ClaudeboltError as exc:
+            (run_dir / "COMPILER_PASSES.txt").write_text(
+                f"Compiler Passes for: {dumps.kernel_name}\n\nno passes parsed: {exc}\n"
+            )
+    else:
+        (run_dir / "COMPILER_PASSES.txt").write_text(
+            f"Compiler Passes for: {dumps.kernel_name}\n\nno per-pass dump was collected\n"
+        )
+
+    for ext, content in dumps.stages.items():
+        (run_dir / f"stage_final.{ext}").write_text(content)
+
+    (run_dir / "resources.json").write_text(json.dumps(dumps.resources or {}, indent=2) + "\n")
+    if dumps.mca is not None:
+        (run_dir / "mca.json").write_text(json.dumps(dumps.mca, indent=2) + "\n")
+
+    stages = sort_stages(list(dumps.stages))
+    (run_dir / "run.json").write_text(
+        json.dumps(
+            {
+                "backend": dumps.backend,
+                "kernel_name": dumps.kernel_name,
+                "ir_levels": dumps.ir_levels,
+                "pass_dump_format": dumps.pass_dump_format,
+                "level_ext": dumps.level_ext,
+                "stages": stages,
+                "n_passes": len(entries),
+                "timestamp": _timestamp(),
+                "meta": dumps.meta,
+            },
+            indent=2,
+            default=str,
+        )
+        + "\n"
+    )
+
+    latest = update_latest_symlink(artifacts_root, run_dir)
+    result = RunResult(run_dir=run_dir, latest=latest, passes=entries, stages=stages, dumps=dumps)
+
+    if make_viewer:
+        from . import viewer
+
+        result.viewer = viewer.generate(run_dir)
+    return result
+
+
+def run(
+    backend: Backend,
+    opts: Opts,
+    artifacts_root: Path | str = "artifacts",
+    run_name: str | None = None,
+    make_viewer: bool = True,
+) -> RunResult:
+    """Collect with `backend` and write the artifact layout."""
+    dumps = backend.collect(opts)
+    if opts.filter_funcs:
+        dumps.meta.setdefault("filter_func", opts.filter_funcs)
+    return write_artifacts(dumps, artifacts_root, run_name=run_name, make_viewer=make_viewer)
+
+
+def load_run(run_dir: Path | str) -> dict[str, Any]:
+    """Read back the metadata a run wrote (used by the viewer and tests)."""
+    run_dir = Path(run_dir)
+    path = run_dir / "run.json"
+    if not path.is_file():
+        raise ClaudeboltError(f"{run_dir} is not a claudebolt run directory (no run.json)")
+    data = json.loads(path.read_text())
+    res = run_dir / "resources.json"
+    data["resources"] = json.loads(res.read_text()) if res.is_file() else {}
+    mca = run_dir / "mca.json"
+    data["mca"] = json.loads(mca.read_text()) if mca.is_file() else None
+    return data
+
+
+def resolve_artifacts_root(explicit: str | os.PathLike | None = None) -> Path:
+    """`--artifacts` if given, else ``$CLAUDEBOLT_ARTIFACTS``, else ``./artifacts``."""
+    if explicit:
+        return Path(explicit)
+    env = os.environ.get("CLAUDEBOLT_ARTIFACTS")
+    if env:
+        return Path(env)
+    return Path(__file__).resolve().parent.parent / "artifacts"

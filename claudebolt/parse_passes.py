@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -303,6 +304,7 @@ def build_pass_list(entries: list[PassEntry], filter_func: str | None = None) ->
 DEFAULT_LEVEL_EXT = {
     "llvm": "ll",
     "mir": "mir",
+    "mlir": "mlir",
     "ttir": "mlir",
     "ttgir": "mlir",
     "tileir": "mlir",
@@ -313,7 +315,7 @@ _HEADER_SEP = "// " + "=" * 70
 
 
 def pass_filename(entry: PassEntry, level_ext: dict[str, str] | None = None) -> str:
-    ext = (level_ext or DEFAULT_LEVEL_EXT).get(entry.level, "txt")
+    ext = (level_ext or {}).get(entry.level) or DEFAULT_LEVEL_EXT.get(entry.level, "txt")
     return f"{entry.order:03d}_{entry.level}_{sanitize_filename(entry.name)}.{ext}"
 
 
@@ -378,9 +380,18 @@ def split_dump(
     kernel_name: str = "kernel",
     level_ext: dict[str, str] | None = None,
     filter_func: str | None = None,
+    classify_levels: Callable[[list[PassEntry]], None] | None = None,
 ) -> list[PassEntry]:
-    """End-to-end: raw dump text -> per-pass files + ``COMPILER_PASSES.txt``."""
-    entries = build_pass_list(parse_dump(text, fmt=fmt), filter_func=filter_func)
+    """End-to-end: raw dump text -> per-pass files + ``COMPILER_PASSES.txt``.
+
+    `classify_levels` lets a backend refine `PassEntry.level` in place (the
+    MLIR dialects need a stage-boundary walk to tell ttir from ttgir from llir);
+    the LLVM dialect gets its levels straight from the marker syntax.
+    """
+    parsed = parse_dump(text, fmt=fmt)
+    if classify_levels is not None:
+        classify_levels(parsed)
+    entries = build_pass_list(parsed, filter_func=filter_func)
     write_pass_files(entries, out_dir, level_ext)
     write_passes_table(entries, out_dir, kernel_name)
     return entries
