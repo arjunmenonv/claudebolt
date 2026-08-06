@@ -1,0 +1,19 @@
+# Flags for the project RDNA4 WMMA convolution kernels.
+#
+# Copy this to `project/conv/claudebolt.toml` (or pass it with
+# `--config examples/conv_hip.toml`) when the project has not been configured
+# with -DCMAKE_EXPORT_COMPILE_COMMANDS=ON.  If `build/compile_commands.json`
+# exists, claudebolt prefers it and this file is ignored.
+#
+#   ./run.sh --source ../project/conv/kernels/conv_kernel.cpp \
+#            --config examples/conv_hip.toml --filter-funcs conv_kernel
+
+[claudebolt]
+compiler = "hipcc"
+arch = "gfx1201"
+std = "c++17"
+opt_level = "-O3"
+# relative include_dirs are resolved against *this file's* directory
+include_dirs = ["../../project/conv/include"]
+defines = ["__HIP_PLATFORM_AMD__=1"]
+extra_flags = []
