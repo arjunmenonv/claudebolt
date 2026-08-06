@@ -339,6 +339,16 @@ border-radius:2px;vertical-align:middle}
 .srcrow:hover{background:var(--hover);cursor:pointer}
 .srcrow.pin{background:var(--hover);box-shadow:inset 2px 0 0 var(--blue)}
 .muted{color:var(--muted)}
+details.warnbar summary{cursor:pointer;user-select:none}
+details.warnbar summary::marker{color:var(--peach)}
+.wlist{max-height:320px;overflow:auto;margin-top:6px;border-top:1px solid var(--border);
+padding-top:6px}
+.wrow{padding:2px 0;color:var(--fg2);font-size:11px;display:flex;gap:10px}
+.wrow .wk{color:var(--blue);flex:0 0 46%;overflow:hidden;text-overflow:ellipsis;
+white-space:nowrap;direction:rtl;text-align:left}
+/* a templated instantiation is 200+ chars; keep it on one line, full text on hover */
+.kname{display:inline-block;max-width:62ch;overflow:hidden;text-overflow:ellipsis;
+white-space:nowrap;vertical-align:bottom;direction:rtl;text-align:left}
 """
 
 _JS = r"""
@@ -794,8 +804,10 @@ function renderText(id, text){
 
 function renderBanner(){
   const k = (M.resources.kernels||[])[0];
+  const kname = (k && k.short) || M.kernel;
   const parts = [`<div class="kv"><span class="k">backend</span><span class="v">${esc(M.backend)}</span></div>`,
-                 `<div class="kv"><span class="k">kernel</span><span class="v">${esc(M.kernel)}</span></div>`];
+                 `<div class="kv"><span class="k">kernel</span>` +
+                 `<span class="v kname" title="${esc((k&&k.name)||M.kernel)}">${esc(kname)}</span></div>`];
   if (M.resources.arch)
     parts.push(`<div class="kv"><span class="k">arch</span><span class="v">${esc(M.resources.arch)}</span></div>`);
   if (k){
@@ -812,29 +824,67 @@ function renderBanner(){
       `<div class="kv"><span class="k">limited by</span><span class="v">${esc((o.limited_by||[]).join(', '))}</span></div>`);
   }
   $("banner").innerHTML = parts.join("");
-  const warns = (M.resources.warnings||[]).slice();
+  $("warnings").innerHTML = warningsHTML();
+}
+
+const WARN_LABELS = {
+  spill: "kernels spill registers",
+  over_vgpr_cap: "kernels exceed the VGPR encoding cap",
+  no_metadata: "resource metadata missing",
+};
+
+// A 144-instantiation build produces ~300 per-kernel warnings.  Printed one
+// per line they bury every tab, so group by kind and keep the detail one
+// click away.
+function warningsHTML(){
+  let out = "";
   if (M.lazy)
-    warns.unshift(`${(M.artifact_bytes/1e6).toFixed(0)} MB of IR in this run: ` +
+    out += `<div class="warnbar">${(M.artifact_bytes/1e6).toFixed(0)} MB of IR in this run: ` +
       `pass and stage bodies are loaded on demand, so open this page through ` +
-      `\`python3 -m claudebolt.serve\` rather than as a local file`);
-  $("warnings").innerHTML = warns.map(w=>`<div class="warnbar">${esc(w)}</div>`).join("");
+      `<code>python3 -m claudebolt.serve</code> rather than as a local file</div>`;
+
+  const groups = new Map();
+  for (const w of (M.resources.warnings||[])){
+    // tolerate the older flat-string form
+    const o = typeof w === "string" ? {kind:"other", kernel:"", text:w} : w;
+    if (!groups.has(o.kind)) groups.set(o.kind, []);
+    groups.get(o.kind).push(o);
+  }
+  for (const [kind, ws] of groups){
+    const label = WARN_LABELS[kind];
+    if (!label || ws.length === 1){
+      out += ws.map(w => `<div class="warnbar">${esc(w.kernel ? w.kernel + ": " : "")}` +
+                         `${esc(w.text)}</div>`).join("");
+      continue;
+    }
+    const rows = ws.map(w =>
+      `<div class="wrow"><span class="wk">${esc(w.kernel)}</span>${esc(w.text)}</div>`).join("");
+    out += `<details class="warnbar"><summary>${ws.length} ${esc(label)}</summary>` +
+           `<div class="wlist">${rows}</div></details>`;
+  }
+  return out;
 }
 
 function renderResources(){
   const ks = M.resources.kernels || [];
   if (!ks.length){ $("resources").innerHTML = '<div class="empty">no resource metadata</div>'; return; }
-  const cols = ["name","vgpr","agpr","sgpr","lds_bytes","scratch_bytes","kernarg_bytes",
+  const cols = ["vgpr","agpr","sgpr","lds_bytes","scratch_bytes","kernarg_bytes",
                 "vgpr_spills","sgpr_spills","max_flat_workgroup_size"];
   const occ = ["warps_per_block","block_lim_regs","block_lim_sgpr","block_lim_lds",
                "block_lim_waves","blocks_per_wgp","warps_per_wgp","waves_per_simd"];
+  // the mangled symbol is 200+ characters and identical for the first 60 of
+  // them across instantiations; show the demangled short form, keep the
+  // symbol in the tooltip
+  const label = k => `<td class="l kname" title="${esc(k.name)}">` +
+                     `${esc(k.short || k.name)}</td>`;
   $("resources").innerHTML =
     `<div class="section-title">Kernel resources</div><table class="res">
-      <tr>${cols.map(c=>`<th class="${c==='name'?'l':''}">${c}</th>`).join("")}</tr>
-      ${ks.map(k=>`<tr>${cols.map(c=>`<td class="${c==='name'?'l':''}">${esc(String(k[c]))}</td>`).join("")}</tr>`).join("")}
+      <tr><th class="l">kernel</th>${cols.map(c=>`<th>${c}</th>`).join("")}</tr>
+      ${ks.map(k=>`<tr>${label(k)}${cols.map(c=>`<td>${esc(String(k[c]))}</td>`).join("")}</tr>`).join("")}
      </table>
      <div class="section-title">Static occupancy (per WGP)</div><table class="res">
       <tr><th class="l">kernel</th>${occ.map(c=>`<th>${c}</th>`).join("")}</tr>
-      ${ks.map(k=>`<tr><td class="l">${esc(k.name)}</td>${occ.map(c=>
+      ${ks.map(k=>`<tr>${label(k)}${occ.map(c=>
          `<td>${esc(String((k.occupancy||{})[c] ?? '-'))}</td>`).join("")}</tr>`).join("")}
      </table>`;
 }

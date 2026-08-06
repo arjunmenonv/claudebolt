@@ -44,7 +44,8 @@ def test_parse_handles_missing_metadata():
 def test_collect_resources_reports_missing_metadata():
     out = R.collect_resources("s_endpgm\n")
     assert out["kernels"] == []
-    assert any("no .amdgpu_metadata" in w for w in out["warnings"])
+    assert any("no .amdgpu_metadata" in w["text"] for w in out["warnings"])
+    assert out["warnings"][0]["kind"] == "no_metadata"
 
 
 def test_collect_resources_payload(kernel_asm):
@@ -157,11 +158,106 @@ amdhsa.target:   amdgcn-amd-amdhsa--gfx1201
 	.end_amdgpu_metadata
 """
     out = R.collect_resources(asm)
-    joined = " ".join(out["warnings"])
+    joined = " ".join(w["text"] for w in out["warnings"])
     assert "register spilling detected" in joined
     assert "encoding cap" in joined
+    # structured so the viewer can group ~300 of these instead of listing them
+    assert {w["kind"] for w in out["warnings"]} == {"spill", "over_vgpr_cap"}
+    assert all(w["kernel"] == "spiller" for w in out["warnings"])
     assert out["kernels"][0]["scratch_bytes"] == 64
     assert out["kernels"][0]["lds_bytes"] == 20992
+
+
+# --------------------------------------------------------------------------
+# Symbol names
+# --------------------------------------------------------------------------
+
+CONV_MANGLED = (
+    "_ZN4conv11conv_kernelINS_10ConvKernelINS_15Layer_3x3s1_128E"
+    "NS_20Tile_CW32_KW32_KB128ENS_10TypeAccF32ELi0ENS_11WithProfile"
+    "INS_11Spl_DefaultELb1EEEEEEEvPKDF16_SA_PKfPDF16_iiiiiiif"
+)
+
+CONV_DEMANGLED = (
+    "void conv::conv_kernel<conv::ConvKernel<conv::Layer_3x3s1_128, "
+    "conv::Tile_CW32_KW32_KB128, conv::TypeAccF32, 0, "
+    "conv::WithProfile<conv::Spl_Default, true>>>"
+    "(_Float16 const*, _Float16 const*, float const*, _Float16*, "
+    "int, int, int, int, int, int, int, float)"
+)
+
+
+def test_short_name_keeps_what_distinguishes_instantiations():
+    """The template arguments are the whole point; the signature is noise."""
+    assert R.short_name(CONV_DEMANGLED) == (
+        "conv_kernel<ConvKernel<Layer_3x3s1_128, Tile_CW32_KW32_KB128, "
+        "TypeAccF32, 0, WithProfile<Spl_Default, true>>>"
+    )
+
+
+def test_short_name_strips_the_return_type_not_template_spaces():
+    assert R.short_name("void k<int, float>(int)") == "k<int, float>"
+
+
+def test_short_name_handles_a_plain_c_symbol():
+    assert R.short_name("tiny_add") == "tiny_add"
+
+
+def test_short_name_survives_parens_inside_template_args():
+    """A function-pointer template argument brings its own parentheses."""
+    got = R.short_name("void k<void (*)(int)>(float)")
+    assert got == "k<void (*)(int)>"
+
+
+def test_short_name_never_returns_empty():
+    assert R.short_name("(anonymous)") == "(anonymous)"
+
+
+def test_demangle_leaves_unmangled_names_alone():
+    out = R.demangle(["tiny_add", "main"])
+    assert out == {"tiny_add": "tiny_add", "main": "main"}
+
+
+def test_demangle_is_a_total_map():
+    """Every input must appear as a key, or callers will KeyError."""
+    names = ["tiny_add", CONV_MANGLED]
+    assert set(R.demangle(names)) == set(names)
+
+
+def test_demangle_resolves_a_real_symbol():
+    """Asserted through `short_name`, since the two demanglers disagree on
+    whether nested templates close as `>>>` or `> > >`."""
+    out = R.demangle([CONV_MANGLED])
+    if out[CONV_MANGLED] == CONV_MANGLED:
+        pytest.skip("no llvm-cxxfilt/c++filt on this host")
+    assert R.short_name(out[CONV_MANGLED]) == R.short_name(CONV_DEMANGLED)
+    assert "conv_kernel<" in out[CONV_MANGLED]
+
+
+def test_short_name_is_demangler_independent():
+    gnu = CONV_DEMANGLED.replace(">>>", "> > >")
+    assert R.short_name(gnu) == R.short_name(CONV_DEMANGLED)
+
+
+def test_demangle_falls_back_when_no_tool_exists(monkeypatch):
+    monkeypatch.setattr(R.shutil, "which", lambda _: None)
+    assert R.demangle([CONV_MANGLED]) == {CONV_MANGLED: CONV_MANGLED}
+
+
+def test_demangle_survives_a_broken_tool(monkeypatch):
+    def boom(*a, **k):
+        raise OSError("nope")
+
+    monkeypatch.setattr(R.shutil, "which", lambda _: "/bin/false")
+    monkeypatch.setattr(R.subprocess, "run", boom)
+    assert R.demangle([CONV_MANGLED]) == {CONV_MANGLED: CONV_MANGLED}
+
+
+def test_collect_resources_labels_kernels(kernel_asm):
+    k = R.collect_resources(kernel_asm)["kernels"][0]
+    assert k["name"] == "tiny_add"
+    assert k["short"] == "tiny_add"
+    assert k["demangled"] == "tiny_add"
 
 
 def test_block_threads_override_beats_max_flat_workgroup_size(kernel_asm):

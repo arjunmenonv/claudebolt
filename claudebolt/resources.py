@@ -13,6 +13,9 @@ banner in the viewer and the rocprof-derived table agree by construction
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -82,11 +85,96 @@ _KERNEL_KEYS = {
 }
 
 
+# --------------------------------------------------------------------------
+# Symbol names
+# --------------------------------------------------------------------------
+
+#: tools that turn `_ZN4conv11conv_kernelI...` back into C++, in preference order
+_DEMANGLERS = ("llvm-cxxfilt", "c++filt")
+
+
+def demangle(names: Sequence[str]) -> dict[str, str]:
+    """Map each Itanium-mangled name in `names` to its C++ spelling.
+
+    One subprocess for the whole batch: a templated kernel file has hundreds of
+    instantiations, and the viewer is unreadable while they are all mangled.
+    Names that cannot be demangled map to themselves.
+    """
+    out = {n: n for n in names}
+    wanted = [n for n in dict.fromkeys(names) if n.startswith("_Z")]
+    if not wanted:
+        return out
+    for tool in _DEMANGLERS:
+        exe = shutil.which(tool)
+        if not exe:
+            continue
+        try:
+            proc = subprocess.run(
+                [exe],
+                input="\n".join(wanted),
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        lines = proc.stdout.split("\n")
+        if len(lines) < len(wanted):
+            continue
+        for mangled, plain in zip(wanted, lines):
+            plain = plain.strip()
+            if plain:
+                out[mangled] = plain
+        break
+    return out
+
+
+def short_name(demangled: str) -> str:
+    """A compact label: no return type, no parameters, no namespaces.
+
+    ``void conv::conv_kernel<conv::ConvKernel<conv::Layer_3x3s1_128, ...>>(...)``
+    becomes ``conv_kernel<ConvKernel<Layer_3x3s1_128, ...>>``, which is what
+    actually distinguishes one instantiation from another.
+    """
+    s = demangled.strip()
+    # drop the trailing parameter list, matching from the right so the template
+    # arguments (which contain their own parentheses) survive
+    depth = 0
+    for i in range(len(s) - 1, -1, -1):
+        if s[i] == ")":
+            depth += 1
+        elif s[i] == "(":
+            depth -= 1
+            if depth == 0:
+                s = s[:i]
+                break
+    # a leading return type is everything before the last top-level space
+    depth = 0
+    cut = 0
+    for i, ch in enumerate(s):
+        if ch in "<([":
+            depth += 1
+        elif ch in ">)]":
+            depth -= 1
+        elif ch == " " and depth == 0:
+            cut = i + 1
+    s = s[cut:]
+    s = re.sub(r"\b[A-Za-z_]\w*::", "", s)
+    # GNU c++filt writes `> > >` where llvm-cxxfilt writes `>>>`; normalise so
+    # the label does not depend on which demangler the host happens to have
+    while "> >" in s:
+        s = s.replace("> >", ">>")
+    return s.strip() or demangled
+
+
 @dataclass
 class KernelResources:
     """Resource usage of one kernel symbol."""
 
     name: str = ""
+    demangled: str = ""
+    short: str = ""
     vgpr: int = 0
     agpr: int = 0
     sgpr: int = 0
@@ -293,22 +381,40 @@ def collect_resources(
     }
     if not kernels:
         payload["warnings"].append(
-            "no .amdgpu_metadata note found in the assembly; resource usage unavailable"
+            {
+                "kind": "no_metadata",
+                "kernel": "",
+                "text": "no .amdgpu_metadata note found in the assembly; "
+                "resource usage unavailable",
+            }
         )
         return payload
 
+    # one subprocess for every instantiation, not one per warning
+    plain = demangle([k.name for k in kernels])
+
     for k in kernels:
+        k.demangled = plain.get(k.name, k.name)
+        k.short = short_name(k.demangled)
         threads = block_threads or k.max_flat_workgroup_size or 256
         k.occupancy = derive_occupancy(k.vgpr + k.agpr, k.sgpr, k.lds_bytes, threads, limits)
         if k.vgpr_spills or k.sgpr_spills:
             payload["warnings"].append(
-                f"{k.name}: register spilling detected "
-                f"(vgpr_spills={k.vgpr_spills}, sgpr_spills={k.sgpr_spills})"
+                {
+                    "kind": "spill",
+                    "kernel": k.short,
+                    "text": f"register spilling detected (vgpr_spills={k.vgpr_spills}, "
+                    f"sgpr_spills={k.sgpr_spills})",
+                }
             )
         if k.occupancy["over_vgpr_cap"]:
             payload["warnings"].append(
-                f"{k.name}: {k.vgpr + k.agpr} VGPRs exceeds the "
-                f"{limits.vgpr_per_thread_cap}-register encoding cap"
+                {
+                    "kind": "over_vgpr_cap",
+                    "kernel": k.short,
+                    "text": f"{k.vgpr + k.agpr} VGPRs exceeds the "
+                    f"{limits.vgpr_per_thread_cap}-register encoding cap",
+                }
             )
         payload["kernels"].append(k.to_dict())
 
