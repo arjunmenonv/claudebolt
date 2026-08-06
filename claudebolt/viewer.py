@@ -609,6 +609,16 @@ async function renderDiff(){
   const b = curText.split("\n").slice(0, MAX_RENDER_LINES);
   const al = lineLocs(a, parseLocs(prevText)), bl = lineLocs(b, parseLocs(curText));
   locFiles = new Set([...al, ...bl].filter(Boolean).map(l => l.file));
+  // On a lazy run the source text is not embedded, so the interleave would
+  // silently render nothing; fetch what this pass needs, then draw again.
+  if (showSrc){
+    const need = [...locFiles].map(p => srcByPath.get(p))
+                              .filter(x => x && x.text == null && x.url);
+    if (need.length){
+      Promise.all(need.map(ensureSource))
+             .then(() => { if (token === diffToken) renderDiff(); });
+    }
+  }
   // An LLVM IR pass printed at function scope carries `!dbg !N` with no
   // metadata table, and the ids are renumbered every pass, so they cannot be
   // resolved after the fact.  Say so instead of showing a blank gutter.
@@ -701,9 +711,15 @@ function renderSource(){
     bind(); return;
   }
 
-  const draw = lines => {
+  const draw = all => {
+    const lines = all.slice(0, MAX_RENDER_LINES);
+    const clipped = all.length - lines.length;
+    // line 0 is the compiler-generated bucket and has no row; letting it into
+    // the scale would flatten every real bar against it
     const max = Math.max(1, ...Object.entries(asmCounts)
-      .filter(([k]) => k.slice(0, k.lastIndexOf(":")) === f.path).map(([,v]) => v));
+      .filter(([k]) => k.slice(0, k.lastIndexOf(":")) === f.path
+                    && k.slice(k.lastIndexOf(":") + 1) !== "0")
+      .map(([,v]) => v));
     const rows = lines.map((txt, i) => {
       const n = i + 1, key = f.path + ":" + n;
       const c = asmCounts[key] || 0;
@@ -721,7 +737,10 @@ function renderSource(){
       `<div class="hint">${total.toLocaleString()} machine instructions from the DWARF ` +
       `<code>.loc</code> directives in <code>stage_final.s</code>` +
       (zero ? `, of which ${zero.toLocaleString()} are compiler-generated (line 0)` : "") +
-      `; click a line to pin it in the pass diff</div><pre>${rows}</pre>`;
+      `; click a line to pin it in the pass diff` +
+      (clipped ? ` &mdash; showing the first ${MAX_RENDER_LINES.toLocaleString()} of ` +
+                 `${all.length.toLocaleString()} lines` : "") +
+      `</div><pre>${rows}</pre>`;
     bind();
     el.querySelectorAll(".srcrow").forEach(r => r.onclick = () => {
       activeLoc = activeLoc === r.dataset.loc ? null : r.dataset.loc;
@@ -732,14 +751,15 @@ function renderSource(){
   };
 
   const lines = sourceLines(f.path);
-  if (lines) draw(lines.slice(0, MAX_RENDER_LINES));
+  if (lines) draw(lines);
   else {
     el.innerHTML = tabs + '<div class="empty">loading…</div>';
     bind();
     ensureSource(f).then(() => {
       const l = sourceLines(f.path);
-      if (f.path === srcCur) l ? draw(l.slice(0, MAX_RENDER_LINES))
-                               : el.innerHTML = tabs + '<div class="empty">source unavailable</div>';
+      if (f.path !== srcCur) return;
+      if (l) draw(l);
+      else { el.innerHTML = tabs + '<div class="empty">source unavailable</div>'; bind(); }
     });
   }
 }
