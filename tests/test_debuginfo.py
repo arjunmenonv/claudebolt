@@ -179,6 +179,71 @@ def test_mir_locations_match_the_real_dump():
 
 
 # --------------------------------------------------------------------------
+# Source -> IR -> assembly correlation
+# --------------------------------------------------------------------------
+
+
+def test_build_correlation_links_all_three_levels(ir, asm):
+    corr = D.build_correlation(ir_text=ir, asm_text=asm)
+    key = f"{SOURCE_NAME}:7"  # c[i] = x + y
+    hit = corr["map"][key]
+    assert hit["ll_total"] > 0 and hit["s_total"] > 0
+    assert any("fadd" in text for _, text in hit["ll"])
+    assert any("v_add_f32" in text or "add" in text for _, text in hit["s"])
+
+
+def test_build_correlation_records_line_numbers(ir, asm):
+    """The numbers must index back into stage_final.ll / stage_final.s."""
+    corr = D.build_correlation(ir_text=ir, asm_text=asm)
+    ll_lines = ir.split("\n")
+    for _, hit in corr["map"].items():
+        for n, text in hit["ll"]:
+            assert ll_lines[n - 1].strip() == text
+
+
+def test_build_correlation_caps_but_reports_the_true_total():
+    """One source line of a templated kernel can emit 250k instructions."""
+    asm = '\t.file\t1 "k.c"\n\t.loc\t1 5 1\n' + "\tv_mov_b32 v0, 0\n" * 50
+    corr = D.build_correlation(asm_text=asm, cap=10)
+    hit = corr["map"]["k.c:5"]
+    assert len(hit["s"]) == 10
+    assert hit["s_total"] == 50
+    assert corr["cap"] == 10
+
+
+def test_build_correlation_canonicalises_paths():
+    asm = '\t.file\t1 "k.c"\n\t.loc\t1 3 1\n\ts_endpgm\n'
+    corr = D.build_correlation(asm_text=asm, base_dir="/src")
+    assert "/src/k.c:3" in corr["map"]
+
+
+def test_build_correlation_skips_directives_and_labels():
+    asm = "\n".join(
+        ['\t.file\t1 "k.c"', "\t.loc\t1 5 1", "\t.p2align 4", "BB0:", "\ts_endpgm"]
+    )
+    assert corr_lines(D.build_correlation(asm_text=asm), "k.c:5", "s") == ["s_endpgm"]
+
+
+def test_build_correlation_ignores_ir_without_a_resolvable_file():
+    """A dangling scope gives a line but no file; it must not make a bucket."""
+    corr = D.build_correlation(ir_text="  ret void, !dbg !9\n!9 = !DILocation(line: 2, scope: !99)")
+    assert corr["map"] == {}
+
+
+def test_build_correlation_empty_inputs():
+    assert D.build_correlation() == {"cap": D.MAX_CORRELATED_LINES, "map": {}}
+
+
+def test_build_correlation_is_json_serialisable(ir, asm):
+    payload = json.loads(json.dumps(D.build_correlation(ir_text=ir, asm_text=asm)))
+    assert payload["map"]
+
+
+def corr_lines(corr, key, which):
+    return [text for _, text in corr["map"][key][which]]
+
+
+# --------------------------------------------------------------------------
 # Path canonicalisation
 # --------------------------------------------------------------------------
 

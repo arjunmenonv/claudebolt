@@ -26,7 +26,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -364,11 +364,24 @@ def write_pass_files(
     entries: list[PassEntry],
     out_dir: Path | str,
     level_ext: dict[str, str] | None = None,
+    body_phases: Collection[str] | None = None,
 ) -> list[PassEntry]:
-    """Write one ``NNN_<level>_<Pass>.<ext>`` file per entry."""
+    """Write one ``NNN_<level>_<Pass>.<ext>`` file per entry.
+
+    `body_phases` limits which pipeline phases get their IR written out.  The
+    frontend and middle-end account for most of the ~1,800 passes and hundreds
+    of megabytes in a real compile, while saying nothing about the generated
+    machine code; skipping their bodies keeps the run directory usable.  Every
+    pass still appears in ``COMPILER_PASSES.txt`` either way, so the record of
+    what ran stays complete.
+    """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     for e in entries:
+        if body_phases is not None and e.pipeline not in body_phases:
+            e.filename = ""
+            e.content = ""
+            continue
         e.filename = pass_filename(e, level_ext)
         header = [
             f"// Pass: {e.name}",
@@ -416,7 +429,7 @@ def write_passes_table(
     for e in entries:
         lines.append(
             f"{e.order:>4}  {e.level:<8}  {e.pipeline:<10}  {'yes' if e.changed else 'no':<4}  "
-            f"{e.name[:58]:<58}  {e.filename}"
+            f"{e.name[:58]:<58}  {e.filename or '(body not saved)'}"
         )
     path.write_text("\n".join(lines) + "\n")
     return path
@@ -430,18 +443,20 @@ def split_dump(
     level_ext: dict[str, str] | None = None,
     filter_func: str | None = None,
     classify_levels: Callable[[list[PassEntry]], None] | None = None,
+    body_phases: Collection[str] | None = None,
 ) -> list[PassEntry]:
     """End-to-end: raw dump text -> per-pass files + ``COMPILER_PASSES.txt``.
 
     `classify_levels` lets a backend refine `PassEntry.level` in place (the
     MLIR dialects need a stage-boundary walk to tell ttir from ttgir from llir);
     the LLVM dialect gets its levels straight from the marker syntax.
+    `body_phases` is forwarded to `write_pass_files`.
     """
     parsed = parse_dump(text, fmt=fmt)
     if classify_levels is not None:
         classify_levels(parsed)
     entries = build_pass_list(parsed, filter_func=filter_func)
-    write_pass_files(entries, out_dir, level_ext)
+    write_pass_files(entries, out_dir, level_ext, body_phases=body_phases)
     write_passes_table(entries, out_dir, kernel_name)
     return entries
 

@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from . import collect as collect_mod
+from . import pipeline
 from . import serve as serve_mod
 from .backends import backend_names, get_backend
 from .backends.base import ClaudeboltError, Opts
@@ -47,6 +48,10 @@ def build_parser() -> argparse.ArgumentParser:
                          "pass's own scope (much larger dumps)")
     ap.add_argument("--max-dump-mb", type=int, default=None,
                     help="cap the streamed per-pass dump (default: 512 MB)")
+    ap.add_argument("--all-phases", action="store_true",
+                    help="also save the IR of frontend and middle-end passes; by default "
+                         "they are listed in COMPILER_PASSES.txt but their bodies are "
+                         "dropped, since they say nothing about the generated machine code")
     ap.add_argument("--block-threads", type=int, default=None,
                     help="threads per block used for the occupancy estimate")
     ap.add_argument("--timeout", type=int, default=900, help="per-compile timeout in seconds")
@@ -90,6 +95,7 @@ def main(argv: list[str] | None = None) -> int:
             artifacts_root=collect_mod.resolve_artifacts_root(args.artifacts),
             run_name=args.run_name,
             make_viewer=not args.no_viewer,
+            body_phases=None if args.all_phases else pipeline.HARDWARE_PHASES,
         )
     except ClaudeboltError as exc:
         print(f"error: {exc}", file=sys.stderr)

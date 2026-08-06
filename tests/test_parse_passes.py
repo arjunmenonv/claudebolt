@@ -235,6 +235,59 @@ def test_filter_print_funcs_scope(module_scope_dump):
         assert "target triple" in e.content
 
 
+PHASE_DUMP = (
+    "; *** IR Dump After ForceFunctionAttrsPass on k ***\n"      # frontend
+    "define void @k() {\n  ret void\n}\n"
+    "; *** IR Dump After InstCombinePass on k ***\n"             # middle
+    "define void @k() {\n  unreachable\n}\n"
+    "; *** IR Dump After AMDGPUFoldOperands on k ***\n"          # target-ir
+    "define void @k() {\n  ret i32 0\n}\n"
+)
+
+
+def test_body_phases_skips_unwanted_bodies(tmp_path):
+    """Frontend/middle-end IR is most of the bytes and none of the answers."""
+    entries = pp.split_dump(PHASE_DUMP, tmp_path, fmt="llvm", body_phases=["target-ir"])
+    written = sorted(p.name for p in tmp_path.glob("[0-9][0-9][0-9]_*"))
+    assert written == ["003_llvm_AMDGPUFoldOperands.ll"]
+    assert [e.filename for e in entries] == ["", "", "003_llvm_AMDGPUFoldOperands.ll"]
+
+
+def test_body_phases_still_lists_every_pass(tmp_path):
+    """The record of what ran must stay complete even when bodies are dropped."""
+    pp.split_dump(PHASE_DUMP, tmp_path, fmt="llvm", body_phases=["target-ir"])
+    table = (tmp_path / "COMPILER_PASSES.txt").read_text()
+    assert "Total passes: 3" in table
+    for name in ("ForceFunctionAttrsPass", "InstCombinePass", "AMDGPUFoldOperands"):
+        assert name in table
+    assert table.count("(body not saved)") == 2
+
+
+def test_body_phases_keeps_the_original_numbering(tmp_path):
+    """Orders must not be renumbered, or the table and filenames disagree."""
+    entries = pp.split_dump(PHASE_DUMP, tmp_path, fmt="llvm", body_phases=["target-ir"])
+    assert [e.order for e in entries] == [1, 2, 3]
+
+
+def test_body_phases_none_keeps_everything(tmp_path):
+    pp.split_dump(PHASE_DUMP, tmp_path, fmt="llvm", body_phases=None)
+    assert len(list(tmp_path.glob("[0-9][0-9][0-9]_*"))) == 3
+    assert "(body not saved)" not in (tmp_path / "COMPILER_PASSES.txt").read_text()
+
+
+def test_body_phases_drops_content_from_the_entries(tmp_path):
+    """The bodies should not linger in memory either; a real dump is ~300 MB."""
+    entries = pp.split_dump(PHASE_DUMP, tmp_path, fmt="llvm", body_phases=["target-ir"])
+    assert entries[0].content == "" and entries[1].content == ""
+    assert entries[2].content.strip()
+
+
+def test_changed_flags_predate_the_body_drop(tmp_path):
+    """`changed` compares against the true predecessor, not the saved one."""
+    entries = pp.split_dump(PHASE_DUMP, tmp_path, fmt="llvm", body_phases=["target-ir"])
+    assert [e.changed for e in entries] == [True, True, True]
+
+
 MODULE_WITH_DEBUG = """; ModuleID = 'k.hip.cpp'
 target triple = "amdgcn-amd-amdhsa"
 

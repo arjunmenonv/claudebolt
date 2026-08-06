@@ -269,6 +269,60 @@ def _artifact_name(path: str) -> str:
     return f"{digest}_{Path(path).name}"
 
 
+#: per source line, how many IR / asm lines to keep in the correlation index
+MAX_CORRELATED_LINES = 200
+
+
+def build_correlation(
+    ir_text: str = "",
+    asm_text: str = "",
+    base_dir: Path | str | None = None,
+    cap: int = MAX_CORRELATED_LINES,
+) -> dict[str, Any]:
+    """Map each source line to the IR and assembly lines generated from it.
+
+    This is the Nsight Compute source/SASS correlation: pick a line of the
+    kernel, see exactly what the compiler made of it at each level.
+
+    The result carries the *text* of the matched lines, not just their numbers,
+    because the artifacts it comes from are far too large to ship to a browser
+    (28 MB of IR and 36 MB of assembly for one templated conv kernel).  Keeping
+    at most `cap` lines per source line per level bounds the index while
+    preserving the shape of what was generated; `ll_total`/`s_total` record how
+    many there really were.
+    """
+    canon = lambda p: canonical_path(p, base_dir)  # noqa: E731
+    out: dict[str, dict[str, Any]] = {}
+
+    def bucket(key: str) -> dict[str, Any]:
+        return out.setdefault(key, {"ll": [], "s": [], "ll_total": 0, "s_total": 0})
+
+    if ir_text:
+        for n, (line, loc) in enumerate(
+            zip(ir_text.split("\n"), annotate_ir_lines(ir_text)), start=1
+        ):
+            if not loc or not loc["file"]:
+                continue
+            b = bucket(f"{canon(loc['file'])}:{loc['line']}")
+            b["ll_total"] += 1
+            if len(b["ll"]) < cap:
+                b["ll"].append([n, line.strip()])
+
+    if asm_text:
+        for n, (line, key) in enumerate(
+            zip(asm_text.split("\n"), annotate_asm_lines(asm_text)), start=1
+        ):
+            if not key:
+                continue
+            path, _, ln = key.rpartition(":")
+            b = bucket(f"{canon(path)}:{ln}")
+            b["s_total"] += 1
+            if len(b["s"]) < cap:
+                b["s"].append([n, line.strip()])
+
+    return {"cap": cap, "map": out}
+
+
 def canonical_path(path: str, base: Path | str | None = None) -> str:
     """Normalise `path` so the same file is never indexed twice.
 

@@ -22,7 +22,8 @@ def hip_run(tmp_path):
     src = tmp_path / "k.cpp"
     src.write_text("__global__ void k() {}\n")
     return collect.run(
-        FakeBackend(), Opts(source=src), artifacts_root=tmp_path / "a", run_name="r"
+        FakeBackend(), Opts(source=src), artifacts_root=tmp_path / "a", run_name="r",
+            body_phases=None,
     )
 
 
@@ -31,7 +32,8 @@ def triton_run(tmp_path):
     src = tmp_path / "k.py"
     src.write_text("# triton kernel\n")
     return collect.run(
-        TritonishBackend(), Opts(source=src), artifacts_root=tmp_path / "a", run_name="t"
+        TritonishBackend(), Opts(source=src), artifacts_root=tmp_path / "a", run_name="t",
+            body_phases=None,
     )
 
 
@@ -49,7 +51,8 @@ def debug_run(tmp_path):
         "\t.loc\t1 3 1\n\ts_endpgm\n"
     )
     run = collect.run(
-        FakeBackend(dumps), Opts(source=src), artifacts_root=tmp_path / "a", run_name="d"
+        FakeBackend(dumps), Opts(source=src), artifacts_root=tmp_path / "a", run_name="d",
+            body_phases=None,
     )
     return run, src
 
@@ -114,10 +117,55 @@ def test_source_text_is_escaped_into_the_page(tmp_path):
     dumps = FakeBackend().collect(Opts(source=src))
     dumps.stages["s"] = f'\t.file\t1 "{src}"\n\t.loc\t1 1 1\n\ts_endpgm\n'
     run = collect.run(
-        FakeBackend(dumps), Opts(source=src), artifacts_root=tmp_path / "a", run_name="x"
+        FakeBackend(dumps), Opts(source=src), artifacts_root=tmp_path / "a", run_name="x",
+        body_phases=None,
     )
     html = (run.run_dir / "viewer.html").read_text()
     assert "</script><img" not in html
+
+
+# --------------------------------------------------------------------------
+# Correlate tab
+# --------------------------------------------------------------------------
+
+
+def test_model_inlines_a_small_correlation(debug_run):
+    run, src = debug_run
+    model = viewer.build_model(run.run_dir)
+    assert model["correlation"]["map"][f"{src}:2"]["s_total"] == 1
+    assert model["correlation_url"] == ""
+
+
+def test_large_correlation_is_fetched_on_demand(debug_run, monkeypatch):
+    """A conv-sized index is megabytes; it must not land in the HTML."""
+    run, _ = debug_run
+    monkeypatch.setattr(viewer, "CORRELATION_INLINE_BYTES", 0)
+    model = viewer.build_model(run.run_dir)
+    assert model["correlation"] is None
+    assert model["correlation_url"] == "correlation.json"
+    assert (run.run_dir / "correlation.json").is_file()
+
+
+def test_correlate_tab_is_rendered(debug_run):
+    run, _ = debug_run
+    html = (run.run_dir / "viewer.html").read_text()
+    assert '<div class="panel" id="correlate"></div>' in html
+    assert ">Correlate<" in html
+    assert "renderCorrelate" in html
+
+
+def test_model_without_a_correlation_file(tmp_path, hip_run):
+    (hip_run.run_dir / "correlation.json").unlink()
+    model = viewer.build_model(hip_run.run_dir)
+    assert model["correlation"] is None and model["correlation_url"] == ""
+
+
+def test_corrupt_correlation_falls_back_to_the_url(debug_run):
+    run, _ = debug_run
+    (run.run_dir / "correlation.json").write_text("{not json")
+    model = viewer.build_model(run.run_dir)
+    assert model["correlation"] is None
+    assert model["correlation_url"] == "correlation.json"
 
 
 # --------------------------------------------------------------------------
@@ -165,7 +213,7 @@ def test_diff_marks_changed_passes(hip_run):
         raw_pass_dump=SMALL_LLVM_DUMP
         + "; *** IR Dump After GammaPass on k ***\ndefine void @k() {\n  unreachable\n}\n",
     )
-    run = collect.write_artifacts(dumps, hip_run.run_dir.parent, run_name="r2")
+    run = collect.write_artifacts(dumps, hip_run.run_dir.parent, run_name="r2", body_phases=None)
     model = viewer.build_model(run.run_dir)
     assert [p["changed"] for p in model["passes"]] == [True, True, False]
 
@@ -197,7 +245,8 @@ def test_pass_bodies_are_interned(hip_run):
             for i in range(20)
         ),
     )
-    run = collect.write_artifacts(dumps, hip_run.run_dir.parent, run_name="intern")
+    run = collect.write_artifacts(dumps, hip_run.run_dir.parent, run_name="intern",
+        body_phases=None)
     model = viewer.build_model(run.run_dir)
     assert len(model["passes"]) == 20
     assert len(model["contents"]) == 1  # one distinct body
@@ -252,7 +301,7 @@ def test_mca_unavailable_is_carried_through(tmp_path):
         kernel_name="k",
         mca={"available": False, "reason": "no scheduling model"},
     )
-    run = collect.write_artifacts(dumps, tmp_path / "a", run_name="r")
+    run = collect.write_artifacts(dumps, tmp_path / "a", run_name="r", body_phases=None)
     model = viewer.build_model(run.run_dir)
     assert model["mca"]["available"] is False
     assert "MCA model unavailable" in (run.run_dir / "viewer.html").read_text()
@@ -287,7 +336,7 @@ def test_levels_reflect_a_multi_level_dump(tmp_path):
         level_ext={"llvm": "ll", "mir": "mir"},
         raw_pass_dump=dump,
     )
-    run = collect.write_artifacts(dumps, tmp_path / "a", run_name="r")
+    run = collect.write_artifacts(dumps, tmp_path / "a", run_name="r", body_phases=None)
     model = viewer.build_model(run.run_dir)
     assert model["levels"] == ["llvm", "mir"]
     assert sorted(model["level_labels"].values()) == ["LLVM IR", "Machine IR"]
@@ -305,7 +354,7 @@ def test_resources_banner_data(hip_run, kernel_asm):
         stages={"s": kernel_asm},
         resources=R.collect_resources(kernel_asm),
     )
-    run = collect.write_artifacts(dumps, hip_run.run_dir.parent, run_name="res")
+    run = collect.write_artifacts(dumps, hip_run.run_dir.parent, run_name="res", body_phases=None)
     model = viewer.build_model(run.run_dir)
     k = model["resources"]["kernels"][0]
     assert k["name"] == "tiny_add"
@@ -322,7 +371,7 @@ def test_html_escapes_embedded_script_tags(tmp_path):
         level_ext={"llvm": "ll"},
         raw_pass_dump='; *** IR Dump After P on k ***\n; note </script><script>bad()</script>\n',
     )
-    run = collect.write_artifacts(dumps, tmp_path / "a", run_name="r")
+    run = collect.write_artifacts(dumps, tmp_path / "a", run_name="r", body_phases=None)
     html = (run.run_dir / "viewer.html").read_text()
     # only `</script>` can terminate the block, and every embedded one is escaped
     assert r"<\/script>" in html

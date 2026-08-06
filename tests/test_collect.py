@@ -92,7 +92,7 @@ def test_writes_source_index_from_stage_debug_info(tmp_path, opts):
     dumps.stages["s"] = f'\t.file\t1 "{src}"\n\t.loc\t1 2 1\n\tv_mov_b32 v0, 0\n\ts_endpgm\n'
 
     root = tmp_path / "artifacts"
-    collect.run(FakeBackend(dumps), opts, artifacts_root=root, run_name="run1")
+    collect.run(FakeBackend(dumps), opts, artifacts_root=root, run_name="run1", body_phases=None)
 
     index = json.loads((root / "run1" / "sources.json").read_text())
     entry = index["files"][0]
@@ -104,15 +104,30 @@ def test_writes_source_index_from_stage_debug_info(tmp_path, opts):
 def test_source_index_empty_without_debug_info(tmp_path, opts):
     """A build without -g must still produce a well-formed index, not an error."""
     root = tmp_path / "artifacts"
-    collect.run(FakeBackend(), opts, artifacts_root=root, run_name="run1")
+    collect.run(FakeBackend(), opts, artifacts_root=root, run_name="run1", body_phases=None)
     index = json.loads((root / "run1" / "sources.json").read_text())
     assert index == {"files": [], "asm_counts": {}}
     assert not (root / "run1" / "sources").exists()
 
 
+def test_default_saves_only_hardware_phase_bodies(tmp_path, opts):
+    """`AlphaPass`/`BetaPass` classify as middle-end, so no IR is written for
+    them - but the run still records that they ran."""
+    root = tmp_path / "artifacts"
+    collect.run(FakeBackend(), opts, artifacts_root=root, run_name="run1", make_viewer=False)
+
+    run_dir = root / "run1"
+    assert list(run_dir.glob("[0-9][0-9][0-9]_*")) == []
+    table = (run_dir / "COMPILER_PASSES.txt").read_text()
+    assert "Total passes: 2" in table
+    assert "AlphaPass" in table and "BetaPass" in table
+    assert table.count("(body not saved)") == 2
+
+
 def test_writes_expected_layout(tmp_path, opts):
     root = tmp_path / "artifacts"
-    result = collect.run(FakeBackend(), opts, artifacts_root=root, run_name="run1")
+    result = collect.run(FakeBackend(), opts, artifacts_root=root, run_name="run1",
+        body_phases=None,)
 
     run_dir = root / "run1"
     for expected in (
@@ -146,11 +161,13 @@ def test_writes_expected_layout(tmp_path, opts):
 
 def test_latest_symlink_updates(tmp_path, opts):
     root = tmp_path / "artifacts"
-    collect.run(FakeBackend(), opts, artifacts_root=root, run_name="run1", make_viewer=False)
+    collect.run(FakeBackend(), opts, artifacts_root=root, run_name="run1", make_viewer=False,
+        body_phases=None,)
     assert (root / "latest").is_symlink()
     assert (root / "latest").readlink().name == "run1"
 
-    collect.run(FakeBackend(), opts, artifacts_root=root, run_name="run2", make_viewer=False)
+    collect.run(FakeBackend(), opts, artifacts_root=root, run_name="run2", make_viewer=False,
+        body_phases=None,)
     assert (root / "latest").readlink().name == "run2"
     # the link is relative so the HTTP server (rooted at artifacts/) can follow it
     assert not (root / "latest").readlink().is_absolute()
@@ -163,15 +180,17 @@ def test_latest_refuses_to_clobber_a_real_directory(tmp_path, opts):
     root = tmp_path / "artifacts"
     (root / "latest").mkdir(parents=True)
     with pytest.raises(ClaudeboltError, match="not a symlink"):
-        collect.run(FakeBackend(), opts, artifacts_root=root, make_viewer=False)
+        collect.run(FakeBackend(), opts, artifacts_root=root, make_viewer=False, body_phases=None)
 
 
 def test_backend_agnostic(tmp_path, opts):
     """The same collect.py drives a 2-level LLVM backend and a 3-level MLIR one."""
     root = tmp_path / "artifacts"
-    hip = collect.run(FakeBackend(), opts, artifacts_root=root, run_name="hip", make_viewer=False)
+    hip = collect.run(FakeBackend(), opts, artifacts_root=root, run_name="hip", make_viewer=False,
+        body_phases=None,)
     tri = collect.run(
-        TritonishBackend(), opts, artifacts_root=root, run_name="tri", make_viewer=False
+        TritonishBackend(), opts, artifacts_root=root, run_name="tri", make_viewer=False,
+            body_phases=None,
     )
 
     assert [p.filename for p in hip.passes] == ["001_llvm_AlphaPass.ll", "002_llvm_BetaPass.ll"]
@@ -192,7 +211,8 @@ def test_backend_agnostic(tmp_path, opts):
 
 def test_timestamped_run_name_by_default(tmp_path, opts):
     root = tmp_path / "artifacts"
-    result = collect.run(FakeBackend(), opts, artifacts_root=root, make_viewer=False)
+    result = collect.run(FakeBackend(), opts, artifacts_root=root, make_viewer=False,
+        body_phases=None,)
     assert result.run_dir.name.startswith("k_")
     assert len(result.run_dir.name) > len("k_")
 
@@ -215,7 +235,8 @@ def test_unparseable_pass_dump_is_reported_not_raised(tmp_path):
 
 def test_load_run_roundtrip(tmp_path, opts):
     root = tmp_path / "artifacts"
-    result = collect.run(FakeBackend(), opts, artifacts_root=root, make_viewer=False)
+    result = collect.run(FakeBackend(), opts, artifacts_root=root, make_viewer=False,
+        body_phases=None,)
     data = collect.load_run(result.run_dir)
     assert data["backend"] == "fake"
     assert data["resources"]["arch"] == "gfx1201"

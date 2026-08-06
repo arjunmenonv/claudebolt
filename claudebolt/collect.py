@@ -22,11 +22,12 @@ from __future__ import annotations
 import json
 import os
 import time
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import debuginfo, parse_passes
+from . import debuginfo, parse_passes, pipeline
 from .backends.base import Backend, ClaudeboltError, Opts, RawDumps
 
 #: file extension -> human label for the viewer's Stages tab
@@ -94,8 +95,14 @@ def write_artifacts(
     artifacts_root: Path | str,
     run_name: str | None = None,
     make_viewer: bool = True,
+    body_phases: Collection[str] | None = pipeline.HARDWARE_PHASES,
 ) -> RunResult:
-    """Write one `RawDumps` bundle out as a complete artifact directory."""
+    """Write one `RawDumps` bundle out as a complete artifact directory.
+
+    By default only the hardware-relevant phases keep their IR bodies; the
+    frontend and middle-end passes are still listed in ``COMPILER_PASSES.txt``
+    but cost nothing on disk.  Pass ``body_phases=None`` to keep everything.
+    """
     artifacts_root = Path(artifacts_root)
     artifacts_root.mkdir(parents=True, exist_ok=True)
 
@@ -117,6 +124,7 @@ def write_artifacts(
                 level_ext=dumps.level_ext or None,
                 filter_func=dumps.meta.get("filter_func"),
                 classify_levels=dumps.level_classifier,
+                body_phases=body_phases,
             )
         except ClaudeboltError as exc:
             (run_dir / "COMPILER_PASSES.txt").write_text(
@@ -138,6 +146,15 @@ def write_artifacts(
         base_dir=dumps.meta.get("base_dir"),
     )
     (run_dir / "sources.json").write_text(json.dumps(index.to_dict(), indent=2) + "\n")
+
+    # source -> IR -> assembly correlation, built once here rather than in the
+    # browser: the artifacts it reads are tens of megabytes
+    correlation = debuginfo.build_correlation(
+        ir_text=dumps.stages.get("ll", ""),
+        asm_text=dumps.stages.get("s", ""),
+        base_dir=dumps.meta.get("base_dir"),
+    )
+    (run_dir / "correlation.json").write_text(json.dumps(correlation) + "\n")
 
     (run_dir / "resources.json").write_text(json.dumps(dumps.resources or {}, indent=2) + "\n")
     if dumps.mca is not None:
@@ -179,12 +196,19 @@ def run(
     artifacts_root: Path | str = "artifacts",
     run_name: str | None = None,
     make_viewer: bool = True,
+    body_phases: Collection[str] | None = pipeline.HARDWARE_PHASES,
 ) -> RunResult:
     """Collect with `backend` and write the artifact layout."""
     dumps = backend.collect(opts)
     if opts.filter_funcs:
         dumps.meta.setdefault("filter_func", opts.filter_funcs)
-    return write_artifacts(dumps, artifacts_root, run_name=run_name, make_viewer=make_viewer)
+    return write_artifacts(
+        dumps,
+        artifacts_root,
+        run_name=run_name,
+        make_viewer=make_viewer,
+        body_phases=body_phases,
+    )
 
 
 def load_run(run_dir: Path | str) -> dict[str, Any]:

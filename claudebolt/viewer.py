@@ -31,6 +31,9 @@ _HEADER_LINES = 10
 #: above this much pass text, bodies are fetched on demand instead of inlined
 DEFAULT_EMBED_BUDGET = 8 * 1024 * 1024
 
+#: above this, correlation.json is fetched on demand rather than inlined
+CORRELATION_INLINE_BYTES = 2 * 1024 * 1024
+
 LEVEL_LABELS = {
     "llvm": "LLVM IR",
     "mir": "Machine IR",
@@ -225,6 +228,20 @@ def build_model(run_dir: Path, embed_budget: int = DEFAULT_EMBED_BUDGET) -> dict
 
     sources = read_sources(run_dir, lazy=lazy)
 
+    # The correlation index carries snippets for every attributed source line,
+    # so on a big kernel it is megabytes; only inline it when it is small.
+    corr_path = run_dir / "correlation.json"
+    correlation: dict[str, Any] | None = None
+    corr_url = ""
+    if corr_path.is_file():
+        if corr_path.stat().st_size <= CORRELATION_INLINE_BYTES:
+            try:
+                correlation = json.loads(corr_path.read_text())
+            except json.JSONDecodeError:
+                correlation = None
+        if correlation is None:
+            corr_url = corr_path.name
+
     return {
         "backend": run.get("backend", "unknown"),
         "base_dir": (run.get("meta") or {}).get("base_dir", ""),
@@ -244,6 +261,8 @@ def build_model(run_dir: Path, embed_budget: int = DEFAULT_EMBED_BUDGET) -> dict
         "resources": resources,
         "mca": mca,
         "sources": sources,
+        "correlation": correlation,
+        "correlation_url": corr_url,
         "passes_txt": passes_txt,
         "compile_log": log,
         "flags": (run.get("meta") or {}).get("flags", {}),
@@ -346,6 +365,20 @@ padding-top:6px}
 .wrow{padding:2px 0;color:var(--fg2);font-size:11px;display:flex;gap:10px}
 .wrow .wk{color:var(--blue);flex:0 0 46%;overflow:hidden;text-overflow:ellipsis;
 white-space:nowrap;direction:rtl;text-align:left}
+/* source | LLVM IR | GCN, side by side and independently scrollable */
+.tri{display:grid;grid-template-columns:1fr 1fr 1fr;gap:1px;background:var(--border);
+height:calc(100vh - 190px)}
+.tripane{background:var(--bg);display:flex;flex-direction:column;min-width:0;overflow:hidden}
+.tripane h3{margin:0;padding:6px 12px;font-size:11px;font-weight:normal;color:var(--blue);
+background:var(--bg2);border-bottom:1px solid var(--border);white-space:nowrap;overflow:hidden;
+text-overflow:ellipsis}
+.tripane pre{margin:0;flex:1;overflow:auto;padding:4px 0}
+.corrrow{display:block;cursor:pointer}
+.corrrow .cnt{color:var(--peach);display:inline-block;min-width:40px;text-align:right;
+padding-right:10px;font-variant-numeric:tabular-nums;user-select:none}
+.corrrow.has{background:rgba(250,179,135,.05)}
+.corrrow:hover{background:var(--hover)}
+.corrrow.sel{background:var(--hover);box-shadow:inset 2px 0 0 var(--blue)}
 /* a templated instantiation is 200+ chars; keep it on one line, full text on hover */
 .kname{display:inline-block;max-width:62ch;overflow:hidden;text-overflow:ellipsis;
 white-space:nowrap;vertical-align:bottom;direction:rtl;text-align:left}
@@ -645,9 +678,14 @@ async function renderDiff(){
   } else {
     $("diff").className = "diff";
     const d = diffLines(a, b, al, bl);
-    $("diff").innerHTML =
-      paneHTML(prev ? `Before (after ${prev.pass_name})` : "Before (initial)", d.left) +
-      paneHTML(`After ${cur.pass_name}`, d.right);
+    // Frontend/middle-end bodies are not saved by default, so the previous
+    // *shown* pass is not always the previous pass that ran.  Say which one
+    // this is actually diffed against.
+    const gap = prev ? cur.order - prev.order - 1 : 0;
+    const title = prev
+      ? `Before (after ${prev.pass_name})` + (gap ? ` — ${gap} unsaved pass${gap===1?'':'es'} between` : "")
+      : "Before (initial)";
+    $("diff").innerHTML = paneHTML(title, d.left) + paneHTML(`After ${cur.pass_name}`, d.right);
   }
   bindLocHover($("diff"));
   highlightLoc(activeLoc);
@@ -772,6 +810,101 @@ function renderSource(){
       else { el.innerHTML = tabs + '<div class="empty">source unavailable</div>'; bind(); }
     });
   }
+}
+
+// ------------------------------------------------------- correlate tab
+// Nsight Compute's source/SASS view with an extra column: pick a line of the
+// kernel and see the LLVM IR and the GCN instructions it turned into.  The
+// mapping is precomputed into correlation.json because the artifacts behind it
+// are ~28 MB of IR and ~36 MB of assembly.
+let corrCur = null, corrFile = null, corrData = null, corrPending = null;
+
+function loadCorrelation(){
+  if (corrData) return Promise.resolve(corrData);
+  if (M.correlation){ corrData = M.correlation; return Promise.resolve(corrData); }
+  if (!M.correlation_url) return Promise.resolve(null);
+  if (!corrPending)
+    corrPending = fetch(M.correlation_url).then(r => r.ok ? r.json() : null)
+                                          .then(d => (corrData = d));
+  return corrPending;
+}
+
+function renderCorrelate(){
+  const el = $("correlate");
+  if (!srcFiles.length || (!M.correlation && !M.correlation_url)){
+    el.innerHTML = '<div class="empty">no debug line info to correlate</div>';
+    return;
+  }
+  const ordered = srcFiles.filter(f => !f.missing)
+                          .sort((a,b) => fileWeight(b) - fileWeight(a));
+  if (!ordered.length){ el.innerHTML = '<div class="empty">no source available</div>'; return; }
+  if (corrFile === null) corrFile = ordered[0].path;
+  const f = srcByPath.get(corrFile);
+
+  const tabs = `<div class="tabs">${ordered.map(f2 =>
+    `<div class="tab ${f2.path===corrFile?'on':''}" data-p="${esc(f2.path)}" ` +
+    `title="${esc(f2.path)}">${esc(f2.name)}</div>`).join("")}</div>`;
+
+  const shell = body =>
+    `${tabs}<div class="tri">` +
+    `<div class="tripane"><h3>Source &mdash; ${esc(f.name)}</h3>` +
+      `<pre id="corrSrc">${body.src}</pre></div>` +
+    `<div class="tripane"><h3 id="corrLlHead">LLVM IR</h3>` +
+      `<pre id="corrLl">${body.ll}</pre></div>` +
+    `<div class="tripane"><h3 id="corrSHead">GCN assembly</h3>` +
+      `<pre id="corrS">${body.s}</pre></div></div>`;
+
+  const bindTabs = () => el.querySelectorAll(".tab").forEach(t =>
+    t.onclick = () => { corrFile = t.dataset.p; corrCur = null; renderCorrelate(); });
+
+  const lines = sourceLines(f.path);
+  if (!lines || !corrData){
+    el.innerHTML = shell({src:'loading…', ll:'', s:''});
+    bindTabs();
+    Promise.all([ensureSource(f), loadCorrelation()])
+           .then(() => { if (f.path === corrFile) renderCorrelate(); });
+    return;
+  }
+
+  const shown = lines.slice(0, MAX_RENDER_LINES);
+  const src = shown.map((txt, i) => {
+    const n = i + 1, key = f.path + ":" + n;
+    const c = asmCounts[key] || 0;
+    const hit = corrData.map[key];
+    return `<span class="ln corrrow ${hit?'has':''} ${key===corrCur?'sel':''}" ` +
+           `data-key="${esc(key)}"><span class="g">${n}</span>` +
+           `<span class="cnt">${c||''}</span>${esc(txt)}</span>`;
+  }).join("");
+
+  el.innerHTML = shell({src, ll: corrPaneHTML("ll"), s: corrPaneHTML("s")});
+  bindTabs();
+  el.querySelectorAll(".corrrow").forEach(r => r.onclick = () => {
+    corrCur = corrCur === r.dataset.key ? null : r.dataset.key;
+    renderCorrelate();
+  });
+  updateCorrHeads();
+}
+
+function corrPaneHTML(which){
+  if (!corrCur) return '<span class="ln muted">select a source line</span>';
+  const hit = (corrData.map || {})[corrCur];
+  if (!hit || !hit[which].length)
+    return `<span class="ln muted">nothing generated at this level</span>`;
+  return hit[which].map(([n, text]) =>
+    `<span class="ln"><span class="g">${n}</span>${esc(text)}</span>`).join("");
+}
+
+function updateCorrHeads(){
+  const hit = corrCur ? (corrData.map || {})[corrCur] : null;
+  const head = (id, label, kept, total) => {
+    const e = $(id);
+    if (!e) return;
+    e.innerHTML = !hit ? esc(label)
+      : `${esc(label)} <span class="muted">${total.toLocaleString()} line` +
+        `${total===1?'':'s'}${kept < total ? ` (showing ${kept})` : ""}</span>`;
+  };
+  head("corrLlHead", "LLVM IR", hit ? hit.ll.length : 0, hit ? hit.ll_total : 0);
+  head("corrSHead", "GCN assembly", hit ? hit.s.length : 0, hit ? hit.s_total : 0);
 }
 
 function renderMca(){
@@ -947,7 +1080,7 @@ function init(){
   if (vis0.length) sel = vis0[0].order;
   else if (M.passes.length) sel = M.passes[0].order;
   renderBanner(); renderList(); renderDiff(); renderStages(); renderSource();
-  renderMca(); renderResources();
+  renderCorrelate(); renderMca(); renderResources();
   renderText("passtable", M.passes_txt);
   renderText("log", M.compile_log);
   selectTab(M.passes.length ? "passes" : (M.stages.length ? "stages" : "resources"));
@@ -963,6 +1096,7 @@ def render_html(model: dict[str, Any]) -> str:
         ("passes", f"Passes ({len(model['passes'])})"),
         ("stages", "Stages"),
         ("source", "Source"),
+        ("correlate", "Correlate"),
         ("mca", "MCA"),
         ("resources", "Resources"),
         ("passtable", "Pass table"),
@@ -1000,6 +1134,7 @@ def render_html(model: dict[str, Any]) -> str:
     </div>
     <div class="panel" id="stages"></div>
     <div class="panel" id="source"></div>
+    <div class="panel" id="correlate"></div>
     <div class="panel" id="mca"></div>
     <div class="panel" id="resources"></div>
     <div class="panel" id="passtable"></div>
