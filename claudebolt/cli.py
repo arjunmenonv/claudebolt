@@ -42,8 +42,11 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--no-mca", action="store_true", help="skip llvm-mca")
     ap.add_argument("--no-disasm", action="store_true", help="skip llvm-objdump disassembly")
     ap.add_argument("--no-passes", action="store_true", help="skip the -print-after-all dump")
-    ap.add_argument("--no-module-scope", action="store_true",
-                    help="print only the pass's own scope instead of the whole module")
+    ap.add_argument("--module-scope", action="store_true",
+                    help="print the whole module after each pass instead of just the "
+                         "pass's own scope (much larger dumps)")
+    ap.add_argument("--max-dump-mb", type=int, default=None,
+                    help="cap the streamed per-pass dump (default: 512 MB)")
     ap.add_argument("--block-threads", type=int, default=None,
                     help="threads per block used for the occupancy estimate")
     ap.add_argument("--timeout", type=int, default=900, help="per-compile timeout in seconds")
@@ -70,8 +73,9 @@ def opts_from_args(args: argparse.Namespace) -> Opts:
         run_passes=not args.no_passes,
         timeout=args.timeout,
         backend_options={
-            "module_scope": not args.no_module_scope,
+            "module_scope": args.module_scope,
             "block_threads": args.block_threads,
+            "max_dump_bytes": args.max_dump_mb * 1024 * 1024 if args.max_dump_mb else None,
         },
     )
 

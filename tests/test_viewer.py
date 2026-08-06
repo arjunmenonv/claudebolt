@@ -38,6 +38,91 @@ def triton_run(tmp_path):
 # --------------------------------------------------------------------------
 
 
+@pytest.fixture
+def debug_run(tmp_path):
+    """A run whose assembly carries `.loc` against a real source file."""
+    src = tmp_path / "k.hip.cpp"
+    src.write_text("int a;\nint b;\nint c;\n")
+    dumps = FakeBackend().collect(Opts(source=src))
+    dumps.stages["s"] = (
+        f'\t.file\t1 "{src}"\n\t.loc\t1 2 1\n\tv_mov_b32 v0, 0\n'
+        "\t.loc\t1 3 1\n\ts_endpgm\n"
+    )
+    run = collect.run(
+        FakeBackend(dumps), Opts(source=src), artifacts_root=tmp_path / "a", run_name="d"
+    )
+    return run, src
+
+
+# --------------------------------------------------------------------------
+# Source view / debug-loc correlation
+# --------------------------------------------------------------------------
+
+
+def test_model_carries_source_index(debug_run):
+    run, src = debug_run
+    model = viewer.build_model(run.run_dir)
+    files = model["sources"]["files"]
+    assert [f["path"] for f in files] == [str(src)]
+    assert model["sources"]["asm_counts"] == {f"{src}:2": 1, f"{src}:3": 1}
+
+
+def test_model_inlines_source_text(debug_run):
+    """The Source tab should open without a round trip for ordinary runs."""
+    run, src = debug_run
+    model = viewer.build_model(run.run_dir)
+    assert model["sources"]["files"][0]["text"] == src.read_text()
+
+
+def test_lazy_model_defers_source_text(debug_run):
+    """Huge runs fetch the source on demand, but still know where it lives."""
+    run, _ = debug_run
+    model = viewer.build_model(run.run_dir, embed_budget=0)
+    entry = model["sources"]["files"][0]
+    assert model["lazy"] is True
+    assert "text" not in entry
+    assert entry["url"].startswith("sources/")
+    assert (run.run_dir / entry["url"]).is_file()
+
+
+def test_source_tab_and_toggle_are_rendered(debug_run):
+    run, _ = debug_run
+    html = (run.run_dir / "viewer.html").read_text()
+    assert '<div class="panel" id="source"></div>' in html
+    assert ">Source<" in html
+    assert "renderSource" in html and "parseLocs" in html
+
+
+def test_source_index_absent_without_debug_info(hip_run):
+    model = viewer.build_model(hip_run.run_dir)
+    assert model["sources"] == {"files": [], "asm_counts": {}}
+
+
+def test_read_sources_survives_a_corrupt_index(tmp_path):
+    (tmp_path / "sources.json").write_text("{not json")
+    assert viewer.read_sources(tmp_path) == {"files": [], "asm_counts": {}}
+
+
+def test_read_sources_without_an_index(tmp_path):
+    assert viewer.read_sources(tmp_path) == {"files": [], "asm_counts": {}}
+
+
+def test_source_text_is_escaped_into_the_page(tmp_path):
+    """Source is user-controlled text and lands in a <script> JSON blob."""
+    src = tmp_path / "k.hip.cpp"
+    src.write_text('// </script><img src=x onerror="alert(1)">\n')
+    dumps = FakeBackend().collect(Opts(source=src))
+    dumps.stages["s"] = f'\t.file\t1 "{src}"\n\t.loc\t1 1 1\n\ts_endpgm\n'
+    run = collect.run(
+        FakeBackend(dumps), Opts(source=src), artifacts_root=tmp_path / "a", run_name="x"
+    )
+    html = (run.run_dir / "viewer.html").read_text()
+    assert "</script><img" not in html
+
+
+# --------------------------------------------------------------------------
+
+
 def test_self_contained_html(hip_run):
     html = (hip_run.run_dir / "viewer.html").read_text()
     assert html.startswith("<!DOCTYPE html>")
@@ -61,9 +146,10 @@ def test_all_passes_listed(hip_run):
     assert len(model["passes"]) == n_files
     assert [p["pass_name"] for p in model["passes"]] == ["AlphaPass", "BetaPass"]
     assert [p["order"] for p in model["passes"]] == [1, 2]
-    # the pass bodies survive into the embedded model
-    assert "ret void" in model["passes"][0]["content"]
-    assert "// Pass:" not in model["passes"][0]["content"]
+    # the pass bodies survive into the embedded model (interned via `ci`)
+    first = model["contents"][model["passes"][0]["ci"]]
+    assert "ret void" in first
+    assert "// Pass:" not in first
 
 
 def test_diff_marks_changed_passes(hip_run):
@@ -97,6 +183,60 @@ def test_absent_stage_tab_when_file_missing(hip_run):
     model = viewer.build_model(hip_run.run_dir)
     assert [s["ext"] for s in model["stages"]] == ["ll", "s"]
     assert "disasm" not in [s["ext"] for s in model["stages"]]
+
+
+def test_pass_bodies_are_interned(hip_run):
+    """Module-scope dumps repeat the module verbatim; store each text once."""
+    dumps = RawDumps(
+        backend="fake",
+        ir_levels=["llvm"],
+        kernel_name="k",
+        level_ext={"llvm": "ll"},
+        raw_pass_dump="".join(
+            f"; *** IR Dump After P{i} on k ***\ndefine void @k() {{ ret void }}\n"
+            for i in range(20)
+        ),
+    )
+    run = collect.write_artifacts(dumps, hip_run.run_dir.parent, run_name="intern")
+    model = viewer.build_model(run.run_dir)
+    assert len(model["passes"]) == 20
+    assert len(model["contents"]) == 1  # one distinct body
+    assert {p["ci"] for p in model["passes"]} == {0}
+    # and the HTML stays proportionally small
+    assert (run.run_dir / "viewer.html").stat().st_size < 80_000
+
+
+def test_large_runs_switch_to_lazy_loading(hip_run):
+    """A real kernel emits >100 MB of IR; that cannot be inlined into one page."""
+    model = viewer.build_model(hip_run.run_dir, embed_budget=0)
+    assert model["lazy"] is True
+    assert model["contents"] == []
+    assert model["artifact_bytes"] > 0
+    # the headers still drive the sidebar, so filtering works without the bodies
+    assert [p["pass_name"] for p in model["passes"]] == ["AlphaPass", "BetaPass"]
+    assert all("content" not in p for p in model["passes"])
+    assert all(p["filename"].endswith(".ll") for p in model["passes"])
+
+    # stage artifacts are left on disk too - they dominate a real run
+    assert all("content" not in s for s in model["stages"])
+
+    html = viewer.render_html(model)
+    assert '"lazy": true' in html  # the front-end is told to fetch
+    assert "loaded on demand" in html  # and the banner explains why
+    assert "claudebolt.serve" in html
+    # and every file it will fetch really is there
+    for p in model["passes"]:
+        assert (hip_run.run_dir / p["filename"]).is_file()
+    for s in model["stages"]:
+        assert (hip_run.run_dir / s["file"]).is_file()
+
+
+def test_small_runs_stay_inlined(hip_run):
+    model = viewer.build_model(hip_run.run_dir)
+    assert model["lazy"] is False
+    assert model["contents"]
+    assert all("content" in s for s in model["stages"])
+    assert '"lazy": false' in viewer.render_html(model)
 
 
 def test_mca_tab_data(hip_run):

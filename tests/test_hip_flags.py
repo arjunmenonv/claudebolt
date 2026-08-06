@@ -5,9 +5,14 @@ Pure unit tests — the compile itself is never invoked.
 
 from __future__ import annotations
 
+import sys
+
 import pytest
 
+from pathlib import Path
+
 from claudebolt.backends import hip_llvm as hb
+
 from claudebolt.backends.base import ClaudeboltError, Opts
 
 CONV_SRC = "/work/project/kernels/conv_kernel.cpp"
@@ -206,7 +211,9 @@ def test_injects_dump_flags(compile_commands_path):
     obj = hb.dump_argv(flags, "obj", "/tmp/o.o")
     assert "-c" in obj and "-S" not in obj
 
-    passes = hb.dump_argv(flags, "passes", "/dev/null", filter_funcs="conv_kernel")
+    passes = hb.dump_argv(
+        flags, "passes", "/dev/null", filter_funcs="conv_kernel", module_scope=True
+    )
     assert passes.count("-mllvm") == 3
     assert "-print-after-all" in passes
     assert "-print-module-scope" in passes
@@ -218,6 +225,26 @@ def test_injects_dump_flags(compile_commands_path):
     # host-only build flags never reappear
     for argv in (ll, asm, obj, passes):
         assert "-MD" not in argv and "-MF" not in argv
+
+
+def test_dump_argv_adds_line_tables():
+    """Without line tables there is no `!dbg` or `.loc`, so no source view."""
+    flags = hb.ResolvedFlags(source=Path("k.hip.cpp"))
+    for action in ("ll", "asm", "obj", "passes"):
+        assert hb.DEBUG_FLAG in hb.dump_argv(flags, action, "/tmp/o"), action
+
+
+def test_dump_argv_line_tables_can_be_disabled():
+    flags = hb.ResolvedFlags(source=Path("k.hip.cpp"))
+    assert hb.DEBUG_FLAG not in hb.dump_argv(flags, "ll", "/tmp/o", line_tables=False)
+
+
+def test_dump_argv_respects_a_projects_own_debug_flag():
+    """A project asking for full `-g` must not be duplicated or downgraded."""
+    flags = hb.ResolvedFlags(source=Path("k.hip.cpp"), extra_flags=["-fPIC", "-g"])
+    argv = hb.dump_argv(flags, "ll", "/tmp/o.ll")
+    assert hb.DEBUG_FLAG not in argv
+    assert argv.count("-g") == 1
 
 
 def test_unknown_action_errors(compile_commands_path):
@@ -240,6 +267,60 @@ def test_guess_kernel_name(tmp_path):
         "__global__ void __launch_bounds__(256) my_kernel(const float* a, float* b) {}\n"
     )
     assert hb.guess_kernel_name(src) == "my_kernel"
+
+
+def test_auto_filter_picks_one_instantiation(kernel_asm):
+    log: list[str] = []
+    assert hb.HipLlvmBackend._auto_filter(kernel_asm, "tiny_add", log) == "tiny_add"
+    assert log == []  # a single instantiation needs no explanation
+
+
+def test_auto_filter_narrows_a_templated_kernel():
+    """A templated kernel instantiates many times; dump passes for only one."""
+    entries = "".join(
+        f"""  - .name:           _ZN4conv11conv_kernelI{i}E
+    .sgpr_count:     96
+    .symbol:         _ZN4conv11conv_kernelI{i}E.kd
+    .vgpr_count:     248
+"""
+        for i in range(5)
+    )
+    asm = f"\t.amdgpu_metadata\namdhsa.kernels:\n{entries}...\n\t.end_amdgpu_metadata\n"
+    log: list[str] = []
+    picked = hb.HipLlvmBackend._auto_filter(asm, "conv_kernel", log)
+    assert picked == "_ZN4conv11conv_kernelI0E"
+    assert any("5 kernel instantiations" in line for line in log)
+    assert any("--filter-funcs" in line for line in log)
+
+
+def test_auto_filter_without_metadata_returns_none():
+    assert hb.HipLlvmBackend._auto_filter("s_endpgm\n", "k", []) is None
+
+
+def test_run_streaming_caps_the_dump(tmp_path):
+    """A runaway -print-after-all must be cut off, not buffered into memory."""
+    backend = hb.HipLlvmBackend()
+    out = tmp_path / "dump.txt"
+    log: list[str] = []
+    argv = [
+        sys.executable,
+        "-c",
+        "import sys\nwhile True: sys.stderr.write('x' * 65536)",
+    ]
+    truncated = backend._run_streaming(argv, tmp_path, 30, out, 1 << 20, log)
+    assert truncated is True
+    assert out.stat().st_size <= 1 << 20
+    assert any("truncated" in line for line in log)
+
+
+def test_run_streaming_passes_through_small_output(tmp_path):
+    backend = hb.HipLlvmBackend()
+    out = tmp_path / "dump.txt"
+    log: list[str] = []
+    argv = [sys.executable, "-c", "import sys; sys.stderr.write('hello\\n')"]
+    assert backend._run_streaming(argv, tmp_path, 30, out, 1 << 20, log) is False
+    assert out.read_text() == "hello\n"
+    assert log == []
 
 
 def test_backend_advertises_its_contract():

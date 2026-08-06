@@ -84,6 +84,32 @@ def opts(tmp_path):
 # --------------------------------------------------------------------------
 
 
+def test_writes_source_index_from_stage_debug_info(tmp_path, opts):
+    """`sources.json` and the copies under `sources/` back the viewer's Source tab."""
+    src = tmp_path / "k.hip.cpp"
+    src.write_text("int a;\nint b;\nint c;\n")
+    dumps = FakeBackend().collect(opts)
+    dumps.stages["s"] = f'\t.file\t1 "{src}"\n\t.loc\t1 2 1\n\tv_mov_b32 v0, 0\n\ts_endpgm\n'
+
+    root = tmp_path / "artifacts"
+    collect.run(FakeBackend(dumps), opts, artifacts_root=root, run_name="run1")
+
+    index = json.loads((root / "run1" / "sources.json").read_text())
+    entry = index["files"][0]
+    assert entry["path"] == str(src)
+    assert index["asm_counts"] == {f"{src}:2": 2}
+    assert (root / "run1" / "sources" / entry["artifact"]).read_text() == src.read_text()
+
+
+def test_source_index_empty_without_debug_info(tmp_path, opts):
+    """A build without -g must still produce a well-formed index, not an error."""
+    root = tmp_path / "artifacts"
+    collect.run(FakeBackend(), opts, artifacts_root=root, run_name="run1")
+    index = json.loads((root / "run1" / "sources.json").read_text())
+    assert index == {"files": [], "asm_counts": {}}
+    assert not (root / "run1" / "sources").exists()
+
+
 def test_writes_expected_layout(tmp_path, opts):
     root = tmp_path / "artifacts"
     result = collect.run(FakeBackend(), opts, artifacts_root=root, run_name="run1")
@@ -94,6 +120,7 @@ def test_writes_expected_layout(tmp_path, opts):
         "compile_log.txt",
         "COMPILER_PASSES.txt",
         "resources.json",
+        "sources.json",
         "run.json",
         "stage_final.ll",
         "stage_final.s",

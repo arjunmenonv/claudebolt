@@ -1,0 +1,68 @@
+// Pass: AMDGPU DAG->DAG Pattern Instruction Selection
+// Phase: After
+// Stage: mir
+// Pipeline: isel
+// Order: 195
+// Changed: yes
+// Arg: amdgpu-isel
+// ======================================================================
+
+# Machine code for function _Z8tiny_addPKfS0_Pfi: IsSSA, TracksLiveness
+Function Live Ins: $vgpr0 in %3, $sgpr0_sgpr1 in %4, $ttmp9 in %5
+
+bb.0 (%ir-block.4):
+  successors: %bb.1(0x40000000), %bb.2(0x40000000); %bb.1(50.00%), %bb.2(50.00%)
+  liveins: $vgpr0, $sgpr0_sgpr1, $ttmp9
+  %5:sreg_32 = COPY $ttmp9
+  %4:sgpr_64(p4) = COPY $sgpr0_sgpr1
+  %3:vgpr_32(s32) = COPY $vgpr0
+  %0:sreg_64 = COPY %4:sgpr_64(p4), debug-location !21; /opt/rocm/include/hip/amd_detail/amd_hip_runtime.h:253:58 @[ /opt/rocm/include/hip/amd_detail/amd_hip_runtime.h:281:27 @[ t.hip.cpp:3:11 ] ]
+  %6:sreg_32_xm0_xexec = S_LOAD_DWORD_IMM %4:sgpr_64(p4), 24, 0, debug-location !21 :: (dereferenceable invariant load (s32) from %ir.6, align 8, addrspace 4); /opt/rocm/include/hip/amd_detail/amd_hip_runtime.h:253:58 @[ /opt/rocm/include/hip/amd_detail/amd_hip_runtime.h:281:27 @[ t.hip.cpp:3:11 ] ]
+  %7:sreg_32_xm0_xexec = S_LOAD_DWORD_IMM %4:sgpr_64(p4), 44, 0, debug-location !27 :: (dereferenceable invariant load (s32) from %ir.10, !tbaa !32, addrspace 4); /opt/rocm/include/hip/amd_detail/amd_hip_runtime.h:258:58 @[ /opt/rocm/include/hip/amd_detail/amd_hip_runtime.h:290:27 @[ t.hip.cpp:3:24 ] ]
+  %8:sreg_32 = S_MOV_B32 65535
+  %9:sreg_32 = S_AND_B32 killed %7:sreg_32_xm0_xexec, killed %8:sreg_32, implicit-def dead $scc, debug-location !27; /opt/rocm/include/hip/amd_detail/amd_hip_runtime.h:258:58 @[ /opt/rocm/include/hip/amd_detail/amd_hip_runtime.h:290:27 @[ t.hip.cpp:3:24 ] ]
+  %11:sreg_32 = IMPLICIT_DEF debug-location !41; t.hip.cpp:3:35
+  %12:sreg_32 = IMPLICIT_DEF debug-location !41; t.hip.cpp:3:35
+  %10:sreg_64 = REG_SEQUENCE %3:vgpr_32(s32), %subreg.sub0, killed %11:sreg_32, %subreg.sub1, debug-location !41; t.hip.cpp:3:35
+  %15:vreg_64 = COPY killed %10:sreg_64, debug-location !41; t.hip.cpp:3:35
+  %13:vreg_64, %14:sreg_32 = V_MAD_U64_U32_e64 %5:sreg_32, killed %9:sreg_32, %15:vreg_64, 0, implicit $exec, debug-location !41; t.hip.cpp:3:35
+  %1:vgpr_32 = COPY %13.sub0:vreg_64, debug-location !41; t.hip.cpp:3:35
+  %16:sreg_32 = V_CMP_LT_I32_e64 %1:vgpr_32, killed %6:sreg_32_xm0_xexec, implicit $exec, debug-location !42; t.hip.cpp:4:9
+  %2:sreg_32 = SI_IF killed %16:sreg_32, %bb.2, implicit-def dead $exec, implicit-def dead $scc, implicit $exec, debug-location !42; t.hip.cpp:4:9
+  S_BRANCH %bb.1, debug-location !42; t.hip.cpp:4:9
+
+bb.1 (%ir-block.20):
+; predecessors: %bb.0
+  successors: %bb.2(0x80000000); %bb.2(100.00%)
+
+  %17:sgpr_128 = S_LOAD_DWORDX4_IMM %0:sreg_64, 0, 0, debug-location !21 :: (dereferenceable invariant load (s128) from %ir.21, addrspace 4); /opt/rocm/include/hip/amd_detail/amd_hip_runtime.h:253:58 @[ /opt/rocm/include/hip/amd_detail/amd_hip_runtime.h:281:27 @[ t.hip.cpp:3:11 ] ]
+  %18:sreg_64_xexec = S_LOAD_DWORDX2_IMM %0:sreg_64, 16, 0, debug-location !21 :: (dereferenceable invariant load (s64) from %ir.21 + 16, align 16, addrspace 4); /opt/rocm/include/hip/amd_detail/amd_hip_runtime.h:253:58 @[ /opt/rocm/include/hip/amd_detail/amd_hip_runtime.h:281:27 @[ t.hip.cpp:3:11 ] ]
+  %19:sreg_32 = COPY %18.sub1:sreg_64_xexec, debug-location !21; /opt/rocm/include/hip/amd_detail/amd_hip_runtime.h:253:58 @[ /opt/rocm/include/hip/amd_detail/amd_hip_runtime.h:281:27 @[ t.hip.cpp:3:11 ] ]
+  %20:sreg_32 = COPY %18.sub0:sreg_64_xexec, debug-location !21; /opt/rocm/include/hip/amd_detail/amd_hip_runtime.h:253:58 @[ /opt/rocm/include/hip/amd_detail/amd_hip_runtime.h:281:27 @[ t.hip.cpp:3:11 ] ]
+  %21:sreg_32 = COPY %17.sub3:sgpr_128, debug-location !21; /opt/rocm/include/hip/amd_detail/amd_hip_runtime.h:253:58 @[ /opt/rocm/include/hip/amd_detail/amd_hip_runtime.h:281:27 @[ t.hip.cpp:3:11 ] ]
+  %22:sreg_32 = COPY %17.sub2:sgpr_128, debug-location !21; /opt/rocm/include/hip/amd_detail/amd_hip_runtime.h:253:58 @[ /opt/rocm/include/hip/amd_detail/amd_hip_runtime.h:281:27 @[ t.hip.cpp:3:11 ] ]
+  %23:sreg_32 = COPY %17.sub1:sgpr_128, debug-location !21; /opt/rocm/include/hip/amd_detail/amd_hip_runtime.h:253:58 @[ /opt/rocm/include/hip/amd_detail/amd_hip_runtime.h:281:27 @[ t.hip.cpp:3:11 ] ]
+  %24:sreg_32 = COPY %17.sub0:sgpr_128, debug-location !21; /opt/rocm/include/hip/amd_detail/amd_hip_runtime.h:253:58 @[ /opt/rocm/include/hip/amd_detail/amd_hip_runtime.h:281:27 @[ t.hip.cpp:3:11 ] ]
+  %25:sreg_64 = REG_SEQUENCE killed %24:sreg_32, %subreg.sub0, killed %23:sreg_32, %subreg.sub1, debug-location !21; /opt/rocm/include/hip/amd_detail/amd_hip_runtime.h:253:58 @[ /opt/rocm/include/hip/amd_detail/amd_hip_runtime.h:281:27 @[ t.hip.cpp:3:11 ] ]
+  %26:sreg_64 = REG_SEQUENCE killed %22:sreg_32, %subreg.sub0, killed %21:sreg_32, %subreg.sub1, debug-location !21; /opt/rocm/include/hip/amd_detail/amd_hip_runtime.h:253:58 @[ /opt/rocm/include/hip/amd_detail/amd_hip_runtime.h:281:27 @[ t.hip.cpp:3:11 ] ]
+  %27:sreg_64 = REG_SEQUENCE killed %20:sreg_32, %subreg.sub0, killed %19:sreg_32, %subreg.sub1, debug-location !21; /opt/rocm/include/hip/amd_detail/amd_hip_runtime.h:253:58 @[ /opt/rocm/include/hip/amd_detail/amd_hip_runtime.h:281:27 @[ t.hip.cpp:3:11 ] ]
+  %28:vgpr_32 = V_ASHRREV_I32_e64 31, %1:vgpr_32, implicit $exec
+  %29:vgpr_32 = COPY killed %28:vgpr_32
+  %30:vreg_64 = REG_SEQUENCE %1:vgpr_32, %subreg.sub0, killed %29:vgpr_32, %subreg.sub1
+  %31:sreg_32 = S_MOV_B32 2
+  %32:vreg_64 = nsw V_LSHLREV_B64_pseudo_e64 killed %31:sreg_32, killed %30:vreg_64, implicit $exec
+  %33:vreg_64 = V_ADD_U64_PSEUDO killed %27:sreg_64, %32:vreg_64, implicit-def dead $vcc, implicit $exec
+  %34:vreg_64 = V_ADD_U64_PSEUDO killed %26:sreg_64, %32:vreg_64, implicit-def dead $vcc, implicit $exec
+  %35:vreg_64 = V_ADD_U64_PSEUDO killed %25:sreg_64, %32:vreg_64, implicit-def dead $vcc, implicit $exec
+  %36:vgpr_32 = GLOBAL_LOAD_DWORD killed %35:vreg_64, 0, 0, implicit $exec, debug-location !43 :: (load (s32) from %ir.32, !tbaa !44, addrspace 1); t.hip.cpp:5:15
+  %37:vgpr_32 = GLOBAL_LOAD_DWORD killed %34:vreg_64, 0, 0, implicit $exec, debug-location !46 :: (load (s32) from %ir.31, !tbaa !44, addrspace 1); t.hip.cpp:6:15
+  %38:vgpr_32 = contract nofpexcept V_ADD_F32_e64 0, killed %36:vgpr_32, 0, killed %37:vgpr_32, 0, 0, implicit $mode, implicit $exec, debug-location !47; t.hip.cpp:7:14
+  GLOBAL_STORE_DWORD killed %33:vreg_64, killed %38:vgpr_32, 0, 0, implicit $exec, debug-location !48 :: (store (s32) into %ir.30, !tbaa !44, addrspace 1); t.hip.cpp:7:10
+
+bb.2 (%ir-block.36):
+; predecessors: %bb.0, %bb.1
+
+  SI_END_CF %2:sreg_32, implicit-def dead $exec, implicit-def dead $scc, implicit $exec
+  S_ENDPGM 0, debug-location !50; t.hip.cpp:9:1
+
+# End machine code for function _Z8tiny_addPKfS0_Pfi.

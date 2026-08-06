@@ -20,8 +20,16 @@ from typing import Any
 
 from .backends.base import ClaudeboltError
 from .collect import STAGE_LABELS, STAGE_ORDER, sort_stages
+from .pipeline import HARDWARE_PHASES, PHASE_LABELS, PHASES, classify
 
-_PASS_FILE_RE = re.compile(r"^(?P<order>\d{3})_(?P<level>[a-z0-9]+)_(?P<name>.+)\.(?P<ext>\w+)$")
+# `\d{3,}`: a real kernel runs well past 999 passes, and those files must not be dropped
+_PASS_FILE_RE = re.compile(r"^(?P<order>\d{3,})_(?P<level>[a-z0-9]+)_(?P<name>.+)\.(?P<ext>\w+)$")
+
+#: lines of ``// Key: value`` header `parse_passes` writes before each body
+_HEADER_LINES = 10
+
+#: above this much pass text, bodies are fetched on demand instead of inlined
+DEFAULT_EMBED_BUDGET = 8 * 1024 * 1024
 
 LEVEL_LABELS = {
     "llvm": "LLVM IR",
@@ -50,39 +58,93 @@ def _read_header(text: str) -> tuple[dict[str, str], str]:
     return meta, "\n".join(lines[body_start:]).strip("\n")
 
 
-def read_pass_files(run_dir: Path) -> list[dict[str, Any]]:
-    """Load every ``NNN_<level>_<pass>.<ext>`` file, in order."""
+def pass_file_paths(run_dir: Path) -> list[Path]:
+    """Every ``NNN_<level>_<pass>.<ext>`` file in `run_dir`, name-ordered."""
+    return sorted(p for p in run_dir.iterdir() if p.is_file() and _PASS_FILE_RE.match(p.name))
+
+
+def read_pass_files(run_dir: Path, with_content: bool = True) -> list[dict[str, Any]]:
+    """Load every ``NNN_<level>_<pass>.<ext>`` file, in order.
+
+    With `with_content` false only the ``// Pass:`` headers are read, which is
+    what lazy mode needs (see `build_model`).
+    """
     out: list[dict[str, Any]] = []
-    for path in sorted(run_dir.iterdir()):
+    for path in pass_file_paths(run_dir):
         m = _PASS_FILE_RE.match(path.name)
-        if not m or not path.is_file():
-            continue
-        meta, body = _read_header(path.read_text(errors="replace"))
-        out.append(
-            {
-                "filename": path.name,
-                "order": int(meta.get("order", m.group("order"))),
-                "level": meta.get("stage", m.group("level")),
-                "pass_name": meta.get("pass", m.group("name")),
-                "scope": meta.get("scope", ""),
-                "changed": meta.get("changed", "yes").lower() != "no",
-                "content": body,
-            }
+        assert m is not None
+        if with_content:
+            meta, body = _read_header(path.read_text(errors="replace"))
+        else:
+            with path.open(errors="replace") as fh:
+                head = "".join(next(fh, "") for _ in range(_HEADER_LINES))
+            meta, _ = _read_header(head)
+            body = None
+        entry = {
+            "filename": path.name,
+            "order": int(meta.get("order", m.group("order"))),
+            "level": meta.get("stage", m.group("level")),
+            "pass_name": meta.get("pass", m.group("name")),
+            "scope": meta.get("scope", ""),
+            "changed": meta.get("changed", "yes").lower() != "no",
+        }
+        # older runs predate the header, so fall back to classifying by name
+        entry["pipeline"] = meta.get("pipeline") or classify(
+            entry["pass_name"], entry["level"], meta.get("arg", "")
         )
+        if with_content:
+            entry["content"] = body
+        out.append(entry)
     out.sort(key=lambda d: d["order"])
     return out
 
 
-def read_stages(run_dir: Path) -> list[dict[str, str]]:
+def read_sources(run_dir: Path, lazy: bool = False) -> dict[str, Any]:
+    """Load ``sources.json`` and, unless `lazy`, the source text itself.
+
+    Source text is small next to the IR, so it is inlined even for runs whose
+    pass bodies are not - the Source tab should open instantly.
+    """
+    path = run_dir / "sources.json"
+    if not path.is_file():
+        return {"files": [], "asm_counts": {}}
+    try:
+        index = json.loads(path.read_text())
+    except json.JSONDecodeError:
+        return {"files": [], "asm_counts": {}}
+
+    for entry in index.get("files", []):
+        artifact = entry.get("artifact")
+        if not artifact:
+            continue
+        src = run_dir / "sources" / artifact
+        entry["url"] = f"sources/{artifact}"
+        if not lazy and src.is_file():
+            entry["text"] = src.read_text(errors="replace")
+    return index
+
+
+def stage_file_paths(run_dir: Path) -> dict[str, Path]:
+    """``stage_final.*`` artifacts in `run_dir`, keyed by extension."""
+    return {
+        p.suffix.lstrip("."): p for p in run_dir.glob("stage_final.*") if p.is_file()
+    }
+
+
+def read_stages(run_dir: Path, with_content: bool = True) -> list[dict[str, str]]:
     """Load the ``stage_final.*`` artifacts present in `run_dir`."""
-    found = {}
-    for path in run_dir.glob("stage_final.*"):
-        if path.is_file():
-            found[path.suffix.lstrip(".")] = path.read_text(errors="replace")
-    return [
-        {"ext": ext, "label": STAGE_LABELS.get(ext, ext.upper()), "content": found[ext]}
-        for ext in sort_stages(list(found))
-    ]
+    found = stage_file_paths(run_dir)
+    out = []
+    for ext in sort_stages(list(found)):
+        entry = {
+            "ext": ext,
+            "label": STAGE_LABELS.get(ext, ext.upper()),
+            "file": found[ext].name,
+        }
+        if with_content:
+            entry["content"] = found[ext].read_text(errors="replace")
+        out.append(entry)
+    return out
 
 
 def _json_for_script(obj: Any) -> str:
@@ -95,8 +157,14 @@ def _json_for_script(obj: Any) -> str:
     )
 
 
-def build_model(run_dir: Path) -> dict[str, Any]:
-    """Assemble everything the front-end needs from an artifact directory."""
+def build_model(run_dir: Path, embed_budget: int = DEFAULT_EMBED_BUDGET) -> dict[str, Any]:
+    """Assemble everything the front-end needs from an artifact directory.
+
+    Small runs are fully inlined so ``viewer.html`` works over ``file://``.  A
+    real kernel can produce ~1,800 passes and >100 MB of IR, which no browser
+    will open, so past `embed_budget` the bodies are left on disk and fetched
+    on demand from the run directory (that is what `serve.py` is for).
+    """
     run_dir = Path(run_dir)
     if not run_dir.is_dir():
         raise ClaudeboltError(f"artifact directory not found: {run_dir}")
@@ -104,8 +172,25 @@ def build_model(run_dir: Path) -> dict[str, Any]:
     run_json = run_dir / "run.json"
     run: dict[str, Any] = json.loads(run_json.read_text()) if run_json.is_file() else {}
 
-    passes = read_pass_files(run_dir)
-    stages = read_stages(run_dir)
+    total = sum(p.stat().st_size for p in pass_file_paths(run_dir))
+    total += sum(p.stat().st_size for p in stage_file_paths(run_dir).values())
+    lazy = total > embed_budget
+    passes = read_pass_files(run_dir, with_content=not lazy)
+    stages = read_stages(run_dir, with_content=not lazy)
+
+    # Module-scope printing repeats the whole module for every pass, so an
+    # LLVM dump of a real kernel has hundreds of near-identical bodies.  Intern
+    # them: the viewer only ever needs one copy of each distinct text.
+    pool: dict[str, int] = {}
+    contents: list[str] = []
+    if not lazy:
+        for p in passes:
+            text = p.pop("content")
+            idx = pool.get(text)
+            if idx is None:
+                idx = pool[text] = len(contents)
+                contents.append(text)
+            p["ci"] = idx
 
     levels = run.get("ir_levels") or sorted({p["level"] for p in passes})
     # never advertise a level that produced nothing
@@ -138,17 +223,27 @@ def build_model(run_dir: Path) -> dict[str, Any]:
     if p.is_file():
         log = p.read_text(errors="replace")
 
+    sources = read_sources(run_dir, lazy=lazy)
+
     return {
         "backend": run.get("backend", "unknown"),
+        "base_dir": (run.get("meta") or {}).get("base_dir", ""),
         "kernel": run.get("kernel_name", run_dir.name),
         "run_name": run_dir.name,
         "timestamp": run.get("timestamp", ""),
         "levels": levels,
         "level_labels": {lv: LEVEL_LABELS.get(lv, lv.upper()) for lv in levels},
+        "phases": [ph for ph in PHASES if ph in {p["pipeline"] for p in passes}],
+        "phase_labels": PHASE_LABELS,
+        "default_phases": HARDWARE_PHASES,
         "passes": passes,
+        "contents": contents,
+        "lazy": lazy,
+        "artifact_bytes": total,
         "stages": stages,
         "resources": resources,
         "mca": mca,
+        "sources": sources,
         "passes_txt": passes_txt,
         "compile_log": log,
         "flags": (run.get("meta") or {}).get("flags", {}),
@@ -226,19 +321,117 @@ table.res td.l,table.res th.l{text-align:left}
 .section-title{margin:16px 16px 4px;color:var(--blue);font-size:12px}
 .hint{padding:6px 16px;color:var(--muted);font-size:10.5px;border-top:1px solid var(--border);
 background:var(--bg2)}
+.chipsep{display:inline-block;width:1px;height:14px;margin:0 6px -2px;background:var(--border)}
+.chip.ph{font-variant-numeric:tabular-nums}
+/* debug-loc correlation: every line carrying the same file:line lights up */
+.ln.locsel{background:var(--hover);box-shadow:inset 2px 0 0 var(--blue)}
+.ln .sg{color:var(--purple);display:inline-block;min-width:38px;text-align:right;
+padding-right:8px;user-select:none;font-variant-numeric:tabular-nums}
+.srcline{display:block;white-space:pre-wrap;color:var(--green);background:var(--bg2);
+border-top:1px solid var(--border);padding:1px 0;opacity:.85}
+.srcrow{display:block}
+.srcrow .cnt{color:var(--peach);display:inline-block;min-width:40px;text-align:right;
+padding-right:6px;font-variant-numeric:tabular-nums;user-select:none}
+.srcrow .barcell{display:inline-block;width:60px;padding-right:10px;vertical-align:middle}
+.srcrow .bar{display:inline-block;height:7px;background:var(--peach);opacity:.55;
+border-radius:2px;vertical-align:middle}
+.srcrow.hot{background:rgba(250,179,135,.05)}
+.srcrow:hover{background:var(--hover);cursor:pointer}
+.srcrow.pin{background:var(--hover);box-shadow:inset 2px 0 0 var(--blue)}
+.muted{color:var(--muted)}
 """
 
 _JS = r"""
 const M = window.__CB__;
-let sel = 0, hideUnchanged = false, split = true, query = "";
+let sel = 0, hideUnchanged = false, split = true, query = "", showSrc = false;
+// A final .s for 144 kernel instantiations is ~19 MB; one <span> per line would
+// wedge the browser, so long artifacts are shown head-first with a raw link.
+const MAX_RENDER_LINES = 5000;
 const activeLevels = new Set(M.levels);
+// Default to the hardware-relevant phases: a real compile runs ~1,800 passes and
+// the frontend/middle-end ones say nothing about the generated machine code.
+const defaultPhases = M.default_phases.filter(p => M.phases.includes(p));
+const activePhases = new Set(defaultPhases.length ? defaultPhases : M.phases);
 
 const $ = id => document.getElementById(id);
 const esc = s => s.replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+// Inlined runs intern their bodies (`ci` indexes M.contents).  Large runs are
+// lazy: fetch the pass file next to viewer.html and strip its `// Pass:` header.
+const bodyCache = new Map();
+
+// Resolve against the document so it works under /latest/ and behind a proxy.
+async function fetchArtifact(name){
+  const url = new URL(encodeURIComponent(name), document.baseURI).href;
+  try {
+    const r = await fetch(url);
+    if (r.ok) return await r.text();
+    showLoadError(`${name}: HTTP ${r.status}`);
+    return `could not load ${name} (HTTP ${r.status})`;
+  } catch (e) {
+    showLoadError(`${name}: ${e}. Large runs keep IR on disk — open this page ` +
+                  `through \`python3 -m claudebolt.serve\`, not as a local file.`);
+    return `could not load ${name}: ${e}`;
+  }
+}
+
+function showLoadError(msg){
+  const el = $("warnings");
+  if (el && !el.querySelector(".loaderr"))
+    el.insertAdjacentHTML("afterbegin", `<div class="warnbar loaderr">${esc(msg)}</div>`);
+}
+async function passBody(p){
+  if (!M.lazy) return M.contents[p.ci] ?? "";
+  if (bodyCache.has(p.filename)) return bodyCache.get(p.filename);
+  let text = await fetchArtifact(p.filename);
+  const sep = text.indexOf("// =====");
+  if (sep >= 0) text = text.slice(text.indexOf("\n", sep) + 1);
+  if (bodyCache.size > 40) bodyCache.delete(bodyCache.keys().next().value);
+  bodyCache.set(p.filename, text);
+  return text;
+}
+
+// ------------------------------------------------------------------ sources
+// `sources.json` lists every file the debug info names, with a copy of each in
+// <run>/sources/ so the page never has to read the user's tree.
+const srcFiles = (M.sources && M.sources.files) || [];
+const asmCounts = (M.sources && M.sources.asm_counts) || {};
+const srcByPath = new Map(srcFiles.map(f => [f.path, f]));
+const srcLines = new Map();   // path -> string[]
+let locFiles = new Set();     // files seen in the pass currently on screen
+
+function sourceLines(path){
+  if (srcLines.has(path)) return srcLines.get(path);
+  const f = srcByPath.get(path);
+  const lines = f && f.text != null ? f.text.split("\n") : null;
+  srcLines.set(path, lines);
+  return lines;
+}
+
+function sourceLine(path, line){
+  const lines = sourceLines(path);
+  return lines && line >= 1 && line <= lines.length ? lines[line-1] : null;
+}
+
+async function ensureSource(f){
+  if (f.text != null || !f.url) return f.text ?? null;
+  f.text = await fetchArtifact(f.url);
+  srcLines.delete(f.path);
+  return f.text;
+}
+
+//: instructions attributed to each file, so the picker can lead with the
+//: file that actually generated the code rather than the first header
+function fileWeight(f){
+  let n = 0;
+  for (const [k, v] of Object.entries(asmCounts))
+    if (k.slice(0, k.lastIndexOf(":")) === f.path) n += v;
+  return n;
+}
 
 function visiblePasses(){
   return M.passes.filter(p =>
     activeLevels.has(p.level) &&
+    activePhases.has(p.pipeline) &&
     (!hideUnchanged || p.changed) &&
     (!query || p.pass_name.toLowerCase().includes(query)));
 }
@@ -249,20 +442,94 @@ function renderList(){
     <div class="pass ${p.changed?'':'unchanged'} ${p.order===sel?'sel':''}" data-o="${p.order}">
       <span class="num">${String(p.order).padStart(3,'0')}</span>
       <span class="nm" title="${esc(p.pass_name)}">${esc(p.pass_name)}</span>
-      <span class="badge ${p.changed?'chg':''}">${p.level}</span>
+      <span class="badge ${p.changed?'chg':''}" title="${esc(M.phase_labels[p.pipeline]||p.pipeline)}">${p.level}</span>
     </div>`).join("") || '<div class="empty">no passes match</div>';
   $("passCount").textContent = `${vis.length} / ${M.passes.length} passes`;
+  $("passCount").title = M.phases.map(ph =>
+    `${M.phase_labels[ph]||ph}: ${M.passes.filter(p=>p.pipeline===ph).length}`).join("\n");
   for (const el of $("passList").children)
     if (el.dataset) el.onclick = () => { sel = +el.dataset.o; renderList(); renderDiff(); };
   const cur = $("passList").querySelector(".sel");
   if (cur) cur.scrollIntoView({block:"nearest"});
 }
 
-// Classic LCS diff over lines.
-function diffLines(a, b){
+// ---------------------------------------------------------------- debug loc
+// `-gline-tables-only` puts `!dbg !N` on IR instructions and a `!N =
+// !DILocation(...)` table at the bottom of every dump, which parse_passes
+// keeps with the filtered function.  Resolving it here means the before/after
+// panes can be lined up by *source* line rather than by text.
+function parseLocs(text){
+  const files = new Map(), scopeFile = new Map(), locs = new Map();
+  for (const ln of text.split("\n")){
+    if (ln.charCodeAt(0) !== 33) continue;             // fast path: not "!"
+    let m = /^!(\d+) = !DIFile\(filename:\s*"([^"]*)"(?:,\s*directory:\s*"([^"]*)")?/.exec(ln);
+    if (m){ files.set(+m[1], m[3] ? m[3] + "/" + m[2] : m[2]); continue; }
+    m = /^!(\d+) = !DILocation\(line:\s*(\d+)(?:,\s*column:\s*(\d+))?(?:,\s*scope:\s*!(\d+))?/.exec(ln);
+    if (m){ locs.set(+m[1], {line:+m[2], col:+(m[3]||0), scope:m[4]?+m[4]:null}); continue; }
+    m = /^!(\d+) = (?:distinct )?!DI\w+\((.*)\)\s*$/.exec(ln);
+    if (m){
+      const f = /\bfile:\s*!(\d+)/.exec(m[2]);
+      if (f) scopeFile.set(+m[1], +f[1]);
+    }
+  }
+  const out = new Map();
+  for (const [id, loc] of locs){
+    const file = files.get(scopeFile.get(loc.scope)) || "";
+    const path = canonPath(file);
+    out.set(id, {file: path, line: loc.line, col: loc.col, key: path + ":" + loc.line});
+  }
+  return out;
+}
+
+// MIR prints its debug location already resolved, as a trailing comment:
+//   ... debug-location !21; hip_runtime.h:253:58 @[ t.hip.cpp:3:11 ]
+// That is the only reliable location info in a pass dump - a function-scope
+// LLVM IR print has no metadata table at all, and the `!N` ids are renumbered
+// from pass to pass, so a bare `!dbg !35` cannot be resolved after the fact.
+const MIR_LOC_RE = /([^\s@\[\];:]+):(\d+):(\d+)/g;
+function mirLoc(line){
+  if (!line.includes("debug-location")) return null;
+  const comment = line.slice(line.lastIndexOf(";") + 1);
+  const found = [...comment.matchAll(MIR_LOC_RE)];
+  if (!found.length) return null;
+  const [, path, ln, col] = found[0];
+  const file = canonPath(path);
+  // the last link of the inline chain is the user's own code
+  const root = found[found.length-1];
+  return {file, line:+ln, col:+col, key: file + ":" + ln,
+          rootKey: canonPath(root[1]) + ":" + root[2]};
+}
+
+//: per line of `lines`, the source location it carries (or null)
+function lineLocs(lines, locs){
+  return lines.map(ln => {
+    const mir = mirLoc(ln);
+    if (mir) return mir;
+    const m = /!dbg !(\d+)/.exec(ln);
+    return m ? (locs.get(+m[1]) || null) : null;
+  });
+}
+
+// Mirror of `debuginfo.canonical_path`: the compiler spells the same file both
+// absolutely and relatively, and the two must collapse to one source entry.
+function canonPath(p){
+  if (!p) return p;
+  const full = p.startsWith("/") || !M.base_dir ? p : M.base_dir + "/" + p;
+  const out = [];
+  for (const part of full.split("/")){
+    if (part === ".." ) out.pop();
+    else if (part !== "." && (part !== "" || !out.length)) out.push(part);
+  }
+  return out.join("/") || "/";
+}
+
+// Classic LCS diff over lines; `al`/`bl` are the parallel location arrays and
+// ride along so the rendered rows keep their source attribution.
+function diffLines(a, b, al, bl){
   const n = a.length, m = b.length, MAXC = 4000;
+  const L = (arr, i) => (arr && arr[i]) || null;
   if (n > MAXC || m > MAXC){
-    return {left:a.map(l=>[l,'']), right:b.map(l=>[l,''])};
+    return {left:a.map((l,i)=>[l,'',L(al,i)]), right:b.map((l,i)=>[l,'',L(bl,i)])};
   }
   const dp = Array.from({length:n+1}, () => new Uint32Array(m+1));
   for (let i=n-1;i>=0;i--) for (let j=m-1;j>=0;j--)
@@ -270,58 +537,211 @@ function diffLines(a, b){
   const left=[], right=[];
   let i=0,j=0;
   while(i<n && j<m){
-    if(a[i]===b[j]){ left.push([a[i],'']); right.push([b[j],'']); i++; j++; }
-    else if(dp[i+1][j] >= dp[i][j+1]){ left.push([a[i],'del']); right.push(['','']); i++; }
-    else { left.push(['','']); right.push([b[j],'add']); j++; }
+    if(a[i]===b[j]){ left.push([a[i],'',L(al,i)]); right.push([b[j],'',L(bl,j)]); i++; j++; }
+    else if(dp[i+1][j] >= dp[i][j+1]){ left.push([a[i],'del',L(al,i)]); right.push(['','',null]); i++; }
+    else { left.push(['','',null]); right.push([b[j],'add',L(bl,j)]); j++; }
   }
-  while(i<n){ left.push([a[i++],'del']); right.push(['','']); }
-  while(j<m){ left.push(['','']); right.push([b[j++],'add']); }
+  while(i<n){ left.push([a[i],'del',L(al,i)]); right.push(['','',null]); i++; }
+  while(j<m){ left.push(['','',null]); right.push([b[j],'add',L(bl,j)]); j++; }
   return {left,right};
 }
 
 function paneHTML(title, rows){
-  let no = 0;
-  const body = rows.map(([txt,cls]) => {
+  let no = 0, lastKey = null;
+  const body = rows.map(([txt,cls,loc]) => {
     const g = txt === '' && cls === '' ? '' : String(++no);
-    return `<span class="ln ${cls}"><span class="g">${g}</span>${esc(txt)}</span>`;
+    let head = "";
+    if (showSrc && loc && loc.key !== lastKey){
+      const src = sourceLine(loc.file, loc.line);
+      if (src !== null)
+        head = `<span class="srcline" title="${esc(loc.file)}:${loc.line}">` +
+               `<span class="g">${loc.line}</span>${esc(src.trim())}</span>`;
+    }
+    if (loc) lastKey = loc.key;
+    const root = loc && loc.rootKey && loc.rootKey !== loc.key ? loc.rootKey : "";
+    const attrs = loc
+      ? ` data-loc="${esc(loc.key)}"${root ? ` data-root="${esc(root)}"` : ""}` +
+        ` title="${esc(loc.file)}:${loc.line}:${loc.col}` +
+        `${root ? ` (inlined into ${esc(root)})` : ""}"`
+      : "";
+    const sg = showSrc ? `<span class="sg">${loc ? loc.line : ''}</span>` : "";
+    return head + `<span class="ln ${cls}"${attrs}><span class="g">${g}</span>${sg}${esc(txt)}</span>`;
   }).join("");
   return `<div class="pane"><h3>${esc(title)}</h3><pre>${body}</pre></div>`;
 }
 
-function renderDiff(){
+// Hovering an instruction lights up every line from the same source location,
+// in both panes - the cheapest possible before/after correlation.
+function bindLocHover(root){
+  root.onmouseover = e => {
+    const el = e.target.closest(".ln[data-loc]");
+    highlightLoc(el ? (el.dataset.root || el.dataset.loc) : null);
+  };
+  root.onmouseleave = () => highlightLoc(activeLoc);
+}
+
+let activeLoc = null;
+// Matching `data-root` too means clicking a line of the user's kernel also
+// lights up the instructions that were inlined into it from a header - which
+// on a HIP kernel is most of them.
+function highlightLoc(key){
+  for (const el of document.querySelectorAll(".ln.locsel")) el.classList.remove("locsel");
+  if (!key) return;
+  const k = CSS.escape(key);
+  for (const el of document.querySelectorAll(`.ln[data-loc="${k}"],.ln[data-root="${k}"]`))
+    el.classList.add("locsel");
+}
+
+let diffToken = 0;
+async function renderDiff(){
   const idx = M.passes.findIndex(p => p.order === sel);
   if (idx < 0){ $("diff").innerHTML = '<div class="empty">no pass selected</div>'; return; }
   const cur = M.passes[idx], prev = idx > 0 ? M.passes[idx-1] : null;
   $("passTitle").textContent = `${String(cur.order).padStart(3,'0')} · ${cur.pass_name}`;
   $("passMeta").textContent =
     `${cur.level}${cur.scope ? ' · ' + cur.scope : ''} · ${cur.changed ? 'changed' : 'unchanged'}`;
-  const a = (prev ? prev.content : "").split("\n");
-  const b = cur.content.split("\n");
+  const token = ++diffToken;
+  if (M.lazy) $("diff").innerHTML = '<div class="empty">loading…</div>';
+  const [prevText, curText] = await Promise.all([
+    prev ? passBody(prev) : Promise.resolve(""), passBody(cur)]);
+  if (token !== diffToken) return;  // a newer selection won
+  const a = prevText.split("\n").slice(0, MAX_RENDER_LINES);
+  const b = curText.split("\n").slice(0, MAX_RENDER_LINES);
+  const al = lineLocs(a, parseLocs(prevText)), bl = lineLocs(b, parseLocs(curText));
+  locFiles = new Set([...al, ...bl].filter(Boolean).map(l => l.file));
+  // An LLVM IR pass printed at function scope carries `!dbg !N` with no
+  // metadata table, and the ids are renumbered every pass, so they cannot be
+  // resolved after the fact.  Say so instead of showing a blank gutter.
+  $("srcNote").innerHTML =
+    (srcFiles.length && !locFiles.size && /!dbg !\d+/.test(curText))
+      ? '<div class="warnbar">no source locations in this pass — LLVM IR is printed ' +
+        'at function scope, which omits the <code>!DILocation</code> table. ' +
+        'Re-run with <code>--module-scope</code> for IR-level correlation; ' +
+        'MIR passes and the Source tab correlate either way.</div>'
+      : "";
   if (!split){
     $("diff").className = "diff uni";
-    $("diff").innerHTML = paneHTML(`After ${cur.pass_name}`, b.map(l=>[l,'']));
-    return;
+    $("diff").innerHTML = paneHTML(`After ${cur.pass_name}`, b.map((l,i)=>[l,'',bl[i]]));
+  } else {
+    $("diff").className = "diff";
+    const d = diffLines(a, b, al, bl);
+    $("diff").innerHTML =
+      paneHTML(prev ? `Before (after ${prev.pass_name})` : "Before (initial)", d.left) +
+      paneHTML(`After ${cur.pass_name}`, d.right);
   }
-  $("diff").className = "diff";
-  const d = diffLines(a, b);
-  $("diff").innerHTML =
-    paneHTML(prev ? `Before (after ${prev.pass_name})` : "Before (initial)", d.left) +
-    paneHTML(`After ${cur.pass_name}`, d.right);
+  bindLocHover($("diff"));
+  highlightLoc(activeLoc);
+}
+
+const stageCache = new Map();
+async function stageBody(s){
+  if (!M.lazy) return s.content ?? "";
+  if (stageCache.has(s.file)) return stageCache.get(s.file);
+  const text = await fetchArtifact(s.file);
+  stageCache.set(s.file, text);
+  return text;
 }
 
 function renderStages(){
   if (!M.stages.length){ $("stages").innerHTML = '<div class="empty">no stage artifacts</div>'; return; }
   let cur = 0;
-  const draw = () => {
-    $("stages").innerHTML =
-      `<div class="tabs">${M.stages.map((s,i)=>
-        `<div class="tab ${i===cur?'on':''}" data-i="${i}">${esc(s.label)}</div>`).join("")}</div>` +
-      `<pre>${M.stages[cur].content.split("\n").map((l,n)=>
-        `<span class="ln"><span class="g">${n+1}</span>${esc(l)}</span>`).join("")}</pre>`;
-    $("stages").querySelectorAll(".tab").forEach(t =>
-      t.onclick = () => { cur = +t.dataset.i; draw(); });
+  const tabs = () => `<div class="tabs">${M.stages.map((s,i)=>
+    `<div class="tab ${i===cur?'on':''}" data-i="${i}">${esc(s.label)}</div>`).join("")}</div>`;
+  const bind = () => $("stages").querySelectorAll(".tab").forEach(t =>
+    t.onclick = () => { cur = +t.dataset.i; draw(); });
+  const draw = async () => {
+    $("stages").innerHTML = tabs() + '<div class="empty">loading…</div>';
+    bind();
+    const want = cur;
+    const s = M.stages[cur];
+    const text = await stageBody(s);
+    if (want !== cur) return;
+    const all = text.split("\n");
+    const shown = all.slice(0, MAX_RENDER_LINES);
+    const note = all.length > shown.length
+      ? `<div class="warnbar">showing the first ${MAX_RENDER_LINES.toLocaleString()} of ` +
+        `${all.length.toLocaleString()} lines — ` +
+        `<a href="${encodeURIComponent(s.file)}">open ${esc(s.file)}</a> for the rest</div>`
+      : "";
+    $("stages").innerHTML = tabs() + note + `<pre>${shown.map((l,n)=>
+      `<span class="ln"><span class="g">${n+1}</span>${esc(l)}</span>`).join("")}</pre>`;
+    bind();
   };
   draw();
+}
+
+// ---------------------------------------------------------------- source tab
+// Nsight Compute's source view, minus the profiler: each source line sits
+// beside the number of machine instructions the compiler attributed to it via
+// the DWARF `.loc` directives in the final assembly.
+let srcCur = null;
+function renderSource(){
+  const el = $("source");
+  if (!srcFiles.length){
+    el.innerHTML = '<div class="empty">no debug line info — ' +
+      'compile with -gline-tables-only (claudebolt adds it by default)</div>';
+    return;
+  }
+  const ordered = srcFiles.slice().sort((a,b) => fileWeight(b) - fileWeight(a));
+  if (srcCur === null) srcCur = ordered[0].path;
+
+  const tabs = `<div class="tabs">${ordered.map(f => {
+    const w = fileWeight(f);
+    return `<div class="tab ${f.path===srcCur?'on':''}" data-p="${esc(f.path)}" ` +
+           `title="${esc(f.path)}">${esc(f.name)}${w ? ` <span class="muted">${w}</span>` : ""}</div>`;
+  }).join("")}</div>`;
+
+  const f = srcByPath.get(srcCur);
+  const bind = () => el.querySelectorAll(".tab").forEach(t =>
+    t.onclick = () => { srcCur = t.dataset.p; renderSource(); });
+
+  if (!f){ el.innerHTML = tabs; bind(); return; }
+  if (f.missing){
+    el.innerHTML = tabs + `<div class="warnbar">${esc(f.path)}: ${esc(f.missing)}</div>`;
+    bind(); return;
+  }
+
+  const draw = lines => {
+    const max = Math.max(1, ...Object.entries(asmCounts)
+      .filter(([k]) => k.slice(0, k.lastIndexOf(":")) === f.path).map(([,v]) => v));
+    const rows = lines.map((txt, i) => {
+      const n = i + 1, key = f.path + ":" + n;
+      const c = asmCounts[key] || 0;
+      const bar = c ? `<span class="bar" style="width:${Math.round(100*c/max)}%"></span>` : "";
+      return `<span class="ln srcrow ${c?'hot':''}" data-loc="${esc(key)}">` +
+             `<span class="g">${n}</span>` +
+             `<span class="cnt" title="${c} machine instruction${c===1?'':'s'}">${c||''}</span>` +
+             `<span class="barcell">${bar}</span>${esc(txt)}</span>`;
+    }).join("");
+    // DWARF line 0 means "compiler-generated, no source line" — real
+    // instructions that belong to no row and would otherwise vanish.
+    const zero = asmCounts[f.path + ":0"] || 0;
+    const total = fileWeight(f);
+    el.innerHTML = tabs +
+      `<div class="hint">${total.toLocaleString()} machine instructions from the DWARF ` +
+      `<code>.loc</code> directives in <code>stage_final.s</code>` +
+      (zero ? `, of which ${zero.toLocaleString()} are compiler-generated (line 0)` : "") +
+      `; click a line to pin it in the pass diff</div><pre>${rows}</pre>`;
+    bind();
+    el.querySelectorAll(".srcrow").forEach(r => r.onclick = () => {
+      activeLoc = activeLoc === r.dataset.loc ? null : r.dataset.loc;
+      el.querySelectorAll(".srcrow.pin").forEach(x => x.classList.remove("pin"));
+      if (activeLoc) r.classList.add("pin");
+      highlightLoc(activeLoc);
+    });
+  };
+
+  const lines = sourceLines(f.path);
+  if (lines) draw(lines.slice(0, MAX_RENDER_LINES));
+  else {
+    el.innerHTML = tabs + '<div class="empty">loading…</div>';
+    bind();
+    ensureSource(f).then(() => {
+      const l = sourceLines(f.path);
+      if (f.path === srcCur) l ? draw(l.slice(0, MAX_RENDER_LINES))
+                               : el.innerHTML = tabs + '<div class="empty">source unavailable</div>';
+    });
+  }
 }
 
 function renderMca(){
@@ -372,8 +792,12 @@ function renderBanner(){
       `<div class="kv"><span class="k">limited by</span><span class="v">${esc((o.limited_by||[]).join(', '))}</span></div>`);
   }
   $("banner").innerHTML = parts.join("");
-  $("warnings").innerHTML = (M.resources.warnings||[]).map(w=>
-    `<div class="warnbar">${esc(w)}</div>`).join("");
+  const warns = (M.resources.warnings||[]).slice();
+  if (M.lazy)
+    warns.unshift(`${(M.artifact_bytes/1e6).toFixed(0)} MB of IR in this run: ` +
+      `pass and stage bodies are loaded on demand, so open this page through ` +
+      `\`python3 -m claudebolt.serve\` rather than as a local file`);
+  $("warnings").innerHTML = warns.map(w=>`<div class="warnbar">${esc(w)}</div>`).join("");
 }
 
 function renderResources(){
@@ -403,16 +827,33 @@ function selectTab(name){
 }
 
 function init(){
-  $("chips").innerHTML = M.levels.map(l =>
-    `<button class="chip lv-${l} on" data-l="${l}">${esc(M.level_labels[l]||l)}</button>`).join("") +
+  const count = ph => M.passes.filter(p => p.pipeline === ph).length;
+  $("chips").innerHTML =
+    M.levels.map(l =>
+      `<button class="chip lv-${l} on" data-l="${l}">${esc(M.level_labels[l]||l)}</button>`).join("") +
+    (M.phases.length > 1 ? `<span class="chipsep"></span>` + M.phases.map(ph =>
+      `<button class="chip ph ${activePhases.has(ph)?'on':''}" data-ph="${ph}"` +
+      ` title="pipeline phase">${esc(M.phase_labels[ph]||ph)} ${count(ph)}</button>`).join("") : "") +
+    `<span class="chipsep"></span>` +
     `<button class="chip" id="hideBtn">hide unchanged</button>` +
-    `<button class="chip on" id="splitBtn">split</button>`;
+    `<button class="chip on" id="splitBtn">split</button>` +
+    (srcFiles.length ? `<button class="chip" id="srcBtn" ` +
+      `title="interleave the source line each instruction came from">source</button>` : "");
   $("chips").querySelectorAll("[data-l]").forEach(c => c.onclick = () => {
     const l = c.dataset.l;
     if (activeLevels.has(l)) activeLevels.delete(l); else activeLevels.add(l);
     c.classList.toggle("on"); renderList();
   });
+  $("chips").querySelectorAll("[data-ph]").forEach(c => c.onclick = () => {
+    const ph = c.dataset.ph;
+    if (activePhases.has(ph)) activePhases.delete(ph); else activePhases.add(ph);
+    c.classList.toggle("on"); renderList();
+    const vis = visiblePasses();
+    if (vis.length && !vis.some(p => p.order === sel)){ sel = vis[0].order; renderList(); renderDiff(); }
+  });
   $("hideBtn").onclick = e => { hideUnchanged = !hideUnchanged; e.target.classList.toggle("on"); renderList(); };
+  if ($("srcBtn"))
+    $("srcBtn").onclick = e => { showSrc = !showSrc; e.target.classList.toggle("on"); renderDiff(); };
   $("splitBtn").onclick = e => { split = !split; e.target.classList.toggle("on"); renderDiff(); };
   $("search").oninput = e => { query = e.target.value.toLowerCase(); renderList(); };
   document.querySelectorAll("#mainTabs .tab").forEach(t => t.onclick = () => selectTab(t.dataset.p));
@@ -425,13 +866,18 @@ function init(){
     else if (e.key === "k" || e.key === "ArrowUp"){ if (at > 0) sel = vis[at-1].order; }
     else if (e.key === "H"){ hideUnchanged = !hideUnchanged; $("hideBtn").classList.toggle("on"); }
     else if (e.key === "s" || e.key === "d"){ split = !split; $("splitBtn").classList.toggle("on"); renderDiff(); return; }
+    else if (e.key === "c"){ showSrc = !showSrc;
+      if ($("srcBtn")) $("srcBtn").classList.toggle("on"); renderDiff(); return; }
     else if (e.key === "/"){ e.preventDefault(); $("search").focus(); return; }
     else return;
     e.preventDefault(); renderList(); renderDiff();
   };
 
-  if (M.passes.length) sel = M.passes[0].order;
-  renderBanner(); renderList(); renderDiff(); renderStages(); renderMca(); renderResources();
+  const vis0 = visiblePasses();
+  if (vis0.length) sel = vis0[0].order;
+  else if (M.passes.length) sel = M.passes[0].order;
+  renderBanner(); renderList(); renderDiff(); renderStages(); renderSource();
+  renderMca(); renderResources();
   renderText("passtable", M.passes_txt);
   renderText("log", M.compile_log);
   selectTab(M.passes.length ? "passes" : (M.stages.length ? "stages" : "resources"));
@@ -446,6 +892,7 @@ def render_html(model: dict[str, Any]) -> str:
     tabs = [
         ("passes", f"Passes ({len(model['passes'])})"),
         ("stages", "Stages"),
+        ("source", "Source"),
         ("mca", "MCA"),
         ("resources", "Resources"),
         ("passtable", "Pass table"),
@@ -469,7 +916,7 @@ def render_html(model: dict[str, Any]) -> str:
     <div class="filter-bar" id="chips"></div>
     <div class="search-wrap"><input id="search" placeholder="filter passes  (/)"></div>
     <div class="pass-list" id="passList"></div>
-    <div class="hint">j/k move &middot; s split &middot; H hide unchanged</div>
+    <div class="hint">j/k move &middot; s split &middot; c source &middot; H hide unchanged</div>
   </div>
   <div class="main">
     <div class="tabs" id="mainTabs">{tab_html}</div>
@@ -478,9 +925,11 @@ def render_html(model: dict[str, Any]) -> str:
     <div class="panel" id="passes">
       <div class="banner"><div class="kv"><span class="v" id="passTitle"></span></div>
         <div class="kv"><span class="k" id="passMeta"></span></div></div>
+      <div id="srcNote"></div>
       <div class="diff" id="diff"></div>
     </div>
     <div class="panel" id="stages"></div>
+    <div class="panel" id="source"></div>
     <div class="panel" id="mca"></div>
     <div class="panel" id="resources"></div>
     <div class="panel" id="passtable"></div>
@@ -493,11 +942,15 @@ def render_html(model: dict[str, Any]) -> str:
 """
 
 
-def generate(run_dir: Path | str, output: Path | str | None = None) -> Path:
+def generate(
+    run_dir: Path | str,
+    output: Path | str | None = None,
+    embed_budget: int = DEFAULT_EMBED_BUDGET,
+) -> Path:
     """Write ``viewer.html`` into `run_dir` (or `output`) and return its path."""
     run_dir = Path(run_dir)
     out = Path(output) if output else run_dir / "viewer.html"
-    out.write_text(render_html(build_model(run_dir)))
+    out.write_text(render_html(build_model(run_dir, embed_budget=embed_budget)))
     return out
 
 
@@ -505,9 +958,15 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Generate the claudebolt HTML viewer")
     ap.add_argument("run_dir")
     ap.add_argument("--output", default=None)
+    ap.add_argument(
+        "--embed-mb",
+        type=int,
+        default=DEFAULT_EMBED_BUDGET // (1024 * 1024),
+        help="inline pass bodies up to this size; larger runs load them on demand",
+    )
     args = ap.parse_args(argv)
     try:
-        out = generate(args.run_dir, args.output)
+        out = generate(args.run_dir, args.output, embed_budget=args.embed_mb * 1024 * 1024)
     except ClaudeboltError as exc:
         print(f"error: {exc}")
         return 1

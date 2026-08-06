@@ -6,6 +6,8 @@
     ├── COMPILER_PASSES.txt
     ├── 001_llvm_<Pass>.ll ...
     ├── stage_final.ll / .s / .disasm / .mca
+    ├── sources/<hash>_<name>       copies of the sources the debug info names
+    ├── sources.json
     ├── resources.json
     ├── run.json
     └── viewer.html
@@ -24,7 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import parse_passes
+from . import debuginfo, parse_passes
 from .backends.base import Backend, ClaudeboltError, Opts, RawDumps
 
 #: file extension -> human label for the viewer's Stages tab
@@ -127,6 +129,15 @@ def write_artifacts(
 
     for ext, content in dumps.stages.items():
         (run_dir / f"stage_final.{ext}").write_text(content)
+
+    index = debuginfo.build_source_index(
+        ir_text=dumps.stages.get("ll", ""),
+        asm_text=dumps.stages.get("s", ""),
+        out_dir=run_dir,
+        search_roots=[Path(p) for p in dumps.meta.get("source_roots", [])],
+        base_dir=dumps.meta.get("base_dir"),
+    )
+    (run_dir / "sources.json").write_text(json.dumps(index.to_dict(), indent=2) + "\n")
 
     (run_dir / "resources.json").write_text(json.dumps(dumps.resources or {}, indent=2) + "\n")
     if dumps.mca is not None:

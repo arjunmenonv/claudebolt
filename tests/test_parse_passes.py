@@ -235,6 +235,73 @@ def test_filter_print_funcs_scope(module_scope_dump):
         assert "target triple" in e.content
 
 
+MODULE_WITH_DEBUG = """; ModuleID = 'k.hip.cpp'
+target triple = "amdgcn-amd-amdhsa"
+
+define void @wanted() !dbg !6 {
+  %1 = add i32 1, 2, !dbg !9
+  ret void
+}
+
+define void @other() !dbg !20 {
+  ret void, !dbg !21
+}
+
+!llvm.module.flags = !{!0}
+!1 = !DIFile(filename: "k.hip.cpp", directory: "/src")
+!6 = distinct !DISubprogram(name: "wanted", file: !1, line: 3, unit: !2)
+!9 = !DILocation(line: 4, column: 7, scope: !6)
+!20 = distinct !DISubprogram(name: "other", file: !1, line: 9, unit: !2)
+!21 = !DILocation(line: 10, column: 3, scope: !20)
+"""
+
+
+def test_filter_module_keeps_referenced_debug_metadata():
+    """Without the metadata table the kept `!dbg !9` would dangle and the
+    source view would have nothing to resolve."""
+    out = pp.filter_module_to_function(MODULE_WITH_DEBUG, "wanted")
+    assert "!9 = !DILocation(line: 4" in out
+    assert "!6 = distinct !DISubprogram(name: \"wanted\"" in out
+    assert '!1 = !DIFile(filename: "k.hip.cpp"' in out
+
+
+def test_filter_module_drops_other_functions_metadata():
+    """Carrying every instantiation's metadata would undo the filtering."""
+    out = pp.filter_module_to_function(MODULE_WITH_DEBUG, "wanted")
+    assert "!21 = !DILocation(line: 10" not in out
+    assert '!20 = distinct !DISubprogram(name: "other"' not in out
+
+
+def test_filtered_module_debug_info_round_trips():
+    """The filtered text must still resolve through `debuginfo`."""
+    from claudebolt import debuginfo
+
+    out = pp.filter_module_to_function(MODULE_WITH_DEBUG, "wanted")
+    locs = debuginfo.parse_ir_locations(out)
+    assert locs[9] == {"line": 4, "col": 7, "inlined_at": None, "file": "/src/k.hip.cpp"}
+
+
+def test_collect_metadata_closure_is_transitive():
+    lines = [
+        "!1 = !DIFile(filename: \"a.c\", directory: \"/s\")",
+        "!2 = distinct !DISubprogram(file: !1)",
+        "!3 = !DILocation(line: 1, scope: !2)",
+        "!4 = !DILocation(line: 9, scope: !2)",
+    ]
+    got = pp.collect_metadata_closure(lines, ["  ret void, !dbg !3"])
+    assert got == [lines[0], lines[1], lines[2]]
+
+
+def test_collect_metadata_closure_tolerates_dangling_refs():
+    assert pp.collect_metadata_closure([], ["  ret void, !dbg !77"]) == []
+
+
+def test_collect_metadata_closure_handles_self_reference():
+    """`!0 = !{!0}` style cycles must not spin forever."""
+    lines = ["!0 = distinct !{!0, !1}", "!1 = !{!0}"]
+    assert pp.collect_metadata_closure(lines, ["x !0"]) == lines
+
+
 def test_filter_module_to_function_is_a_noop_when_absent():
     text = "define void @other() {\n  ret void\n}\n"
     assert pp.filter_module_to_function(text, "missing") == text

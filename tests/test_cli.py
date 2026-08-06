@@ -34,7 +34,9 @@ def test_cli_arg_parsing_defaults():
     opts = cli.opts_from_args(args)
     assert opts.source == Path("k.cpp")
     assert opts.run_mca is True and opts.run_passes is True
-    assert opts.backend_options["module_scope"] is True
+    # module-scope printing is opt-in: it multiplies the dump size
+    assert opts.backend_options["module_scope"] is False
+    assert opts.backend_options["max_dump_bytes"] is None
 
 
 def test_cli_arg_parsing_full():
@@ -51,7 +53,8 @@ def test_cli_arg_parsing_full():
             "--kernel", "my_kernel",
             "--filter-funcs", "my_kernel",
             "--no-viewer", "--no-mca", "--no-disasm", "--no-passes",
-            "--no-module-scope",
+            "--module-scope",
+            "--max-dump-mb", "64",
             "--block-threads", "256",
         ]
     )
@@ -66,7 +69,11 @@ def test_cli_arg_parsing_full():
     assert opts.kernel_name == "my_kernel"
     assert opts.filter_funcs == "my_kernel"
     assert (opts.run_mca, opts.run_disasm, opts.run_passes) == (False, False, False)
-    assert opts.backend_options == {"module_scope": False, "block_threads": 256}
+    assert opts.backend_options == {
+        "module_scope": True,
+        "block_threads": 256,
+        "max_dump_bytes": 64 * 1024 * 1024,
+    }
 
 
 def test_cli_serve_flag():

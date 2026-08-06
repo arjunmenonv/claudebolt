@@ -14,6 +14,8 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
+import time
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,6 +28,14 @@ from .base import Backend, ClaudeboltError, Opts, RawDumps
 DEFAULT_ARCH = "gfx1201"
 DEFAULT_STD = "c++17"
 DEFAULT_OPT = "-O3"
+
+#: hard cap on the streamed ``-print-after-all`` output (DESIGN.md §7.2)
+MAX_DUMP_BYTES = 512 * 1024 * 1024
+
+#: Line tables only - enough for `!dbg`/`DILocation` on IR and ``.loc`` on asm,
+#: which is what the source view correlates against.  Full ``-g`` would also
+#: emit variable/type DWARF, bloating every dump for no extra correlation.
+DEBUG_FLAG = "-gline-tables-only"
 
 #: flags that only make sense for a real object-producing build
 _DROP_EXACT = {"-c", "-o", "-MD", "-MMD", "-MP", "-MT", "-MF", "-MQ", "--hip-link", "-S"}
@@ -304,6 +314,7 @@ def dump_argv(
     output: str | Path,
     filter_funcs: str | None = None,
     module_scope: bool = True,
+    line_tables: bool = True,
 ) -> list[str]:
     """Build the argv for one collection step.
 
@@ -311,9 +322,15 @@ def dump_argv(
     ``"passes"`` (``-print-after-all`` to stderr) or ``"obj"`` (device object
     for disassembly).  ``--cuda-device-only`` is always added so we get the GPU
     code object rather than the host x86 half.
+
+    `line_tables` adds `DEBUG_FLAG` so the IR carries ``!dbg`` and the assembly
+    carries ``.loc``; without it the source view has nothing to correlate.
     """
     argv = flags.base_argv()
     argv.append("--cuda-device-only")
+    # only if the project has not already asked for some -g of its own
+    if line_tables and not any(a.startswith("-g") for a in flags.extra_flags):
+        argv.append(DEBUG_FLAG)
 
     if action == "ll":
         argv += ["-S", "-emit-llvm"]
@@ -377,9 +394,107 @@ class HipLlvmBackend(Backend):
         except subprocess.TimeoutExpired:
             raise ClaudeboltError(f"compile timed out after {timeout}s: {shlex.join(argv)}") from None
 
-    def collect(self, opts: Opts) -> RawDumps:  # noqa: C901 - linear driver
-        import tempfile
+    def _run_streaming(
+        self,
+        argv: list[str],
+        cwd: Path,
+        timeout: int,
+        out_path: Path,
+        max_bytes: int,
+        log: list[str],
+    ) -> bool:
+        """Run `argv`, streaming its stderr to `out_path`; return whether it was cut short.
 
+        ``-print-after-all`` on a heavily templated kernel emits gigabytes, so the
+        dump never passes through memory and the compile is stopped once it goes
+        past `max_bytes`.
+        """
+        deadline = time.monotonic() + timeout
+        written = 0
+        truncated = False
+        with open(out_path, "wb") as fh:
+            try:
+                proc = subprocess.Popen(
+                    argv, cwd=str(cwd), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE
+                )
+            except FileNotFoundError:
+                raise ClaudeboltError(f"compiler not found: {argv[0]}") from None
+            assert proc.stderr is not None
+            try:
+                while chunk := proc.stderr.read(1 << 20):
+                    if written >= max_bytes:
+                        truncated = True
+                        break
+                    fh.write(chunk[: max_bytes - written])
+                    written += len(chunk)
+                    if time.monotonic() > deadline:
+                        truncated = True
+                        log.append(f"pass dump stopped after the {timeout}s timeout")
+                        break
+            finally:
+                if truncated:
+                    proc.kill()
+                proc.stderr.close()
+                proc.wait()
+        if truncated:
+            log.append(
+                f"warning: pass dump truncated at {written / 1e6:.0f} MB "
+                "(raise --max-dump-mb or narrow --filter-funcs for the full trace)"
+            )
+        return truncated
+
+    @staticmethod
+    def _auto_filter(asm_text: str, kernel: str, log: list[str]) -> str | None:
+        """Pick a mangled kernel symbol to hand to ``-filter-print-funcs``.
+
+        Templated HIP kernels instantiate dozens of times (the conv kernel has
+        144), and ``-print-after-all`` prints every one after every pass —
+        gigabytes of output.  The assembly we already collected names the real
+        symbols, so narrow the dump to the instantiation the user cares about.
+        """
+        symbols = [k.name for k in res_mod.parse_amdgpu_metadata(asm_text)]
+        if not symbols:
+            return None
+        matches = [s for s in symbols if kernel in s] or symbols
+        if len(symbols) > 1:
+            log.append(
+                f"note: {len(symbols)} kernel instantiations in this translation unit; "
+                f"dumping passes for {matches[0]} only "
+                "(use --filter-funcs to choose another, or --kernel to match a different name)"
+            )
+        return matches[0]
+
+    def _unbundle(
+        self, obj: Path, arch: str, cwd: Path, timeout: int, log: list[str]
+    ) -> Path | None:
+        """Extract the device ELF from the HIP fatbinary `hipcc -c` produces.
+
+        ``--cuda-device-only -c`` still wraps the code object in an offload
+        bundle, which `llvm-objdump` rejects; `clang-offload-bundler` unwraps it.
+        """
+        if not obj.is_file():
+            return None
+        bundler = mca_mod.find_tool("clang-offload-bundler")
+        if bundler is None:
+            log.append("clang-offload-bundler not found; cannot unbundle the device object")
+            return None
+        out = obj.with_suffix(".device.o")
+        argv = [
+            bundler,
+            "--unbundle",
+            "--type=o",
+            f"--targets=hipv4-amdgcn-amd-amdhsa--{arch}",
+            f"--input={obj}",
+            f"--output={out}",
+        ]
+        log += ["", "$ " + shlex.join(argv)]
+        proc = self._run(argv, cwd, timeout)
+        if out.is_file() and out.stat().st_size:
+            return out
+        log.append(proc.stderr.strip() or "unbundling produced no device object")
+        return None
+
+    def collect(self, opts: Opts) -> RawDumps:  # noqa: C901 - linear driver
         flags = resolve_flags(opts)
         kernel = opts.kernel_name or guess_kernel_name(flags.source) or flags.source.stem
         log: list[str] = [f"resolved flags ({flags.origin}):", "  " + shlex.join(flags.base_argv())]
@@ -393,6 +508,10 @@ class HipLlvmBackend(Backend):
         )
         dumps.meta["flags"] = flags.to_dict()
         dumps.meta["source"] = str(flags.source)
+        # the compile directory resolves the relative paths in `.file`/`.loc`,
+        # and doubles as the first place to look for a moved source tree
+        dumps.meta["base_dir"] = str(flags.directory)
+        dumps.meta["source_roots"] = [str(flags.directory), str(Path(flags.source).parent)]
 
         with tempfile.TemporaryDirectory(prefix="claudebolt-") as td:
             tmp = Path(td)
@@ -431,8 +550,9 @@ class HipLlvmBackend(Backend):
                 log += ["", "$ " + shlex.join(argv)]
                 self._run(argv, cwd, opts.timeout)
                 objdump = mca_mod.find_tool("llvm-objdump")
-                if objdump and obj.is_file():
-                    argv = [objdump, "-d", f"--mcpu={flags.arch}", str(obj)]
+                device_obj = self._unbundle(obj, flags.arch, cwd, opts.timeout, log)
+                if objdump and device_obj is not None:
+                    argv = [objdump, "-d", f"--mcpu={flags.arch}", str(device_obj)]
                     log += ["", "$ " + shlex.join(argv)]
                     proc = self._run(argv, cwd, opts.timeout)
                     if proc.stdout.strip():
@@ -444,17 +564,26 @@ class HipLlvmBackend(Backend):
 
             # --- per-pass dump ------------------------------------------
             if opts.run_passes:
+                filter_funcs = opts.filter_funcs
+                if not filter_funcs and dumps.stages.get("s"):
+                    filter_funcs = self._auto_filter(dumps.stages["s"], kernel, log)
                 argv = dump_argv(
                     flags,
                     "passes",
                     os.devnull,
-                    filter_funcs=opts.filter_funcs,
-                    module_scope=opts.backend_options.get("module_scope", True),
+                    filter_funcs=filter_funcs,
+                    module_scope=opts.backend_options.get("module_scope", False),
                 )
                 log += ["", "$ " + shlex.join(argv)]
-                proc = self._run(argv, cwd, opts.timeout)
-                dumps.raw_pass_dump = proc.stderr
-                if "IR Dump" not in proc.stderr:
+                dump_path = tmp / "passes.txt"
+                max_bytes = opts.backend_options.get("max_dump_bytes") or MAX_DUMP_BYTES
+                truncated = self._run_streaming(
+                    argv, cwd, opts.timeout, dump_path, max_bytes, log
+                )
+                dumps.raw_pass_dump = dump_path.read_text(errors="replace")
+                dumps.meta["filter_func"] = filter_funcs
+                dumps.meta["pass_dump_truncated"] = truncated
+                if "IR Dump" not in dumps.raw_pass_dump:
                     log.append("warning: -print-after-all produced no IR dump markers")
 
         # --- resources -------------------------------------------------

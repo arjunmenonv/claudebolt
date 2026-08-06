@@ -30,6 +30,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import pipeline as pipeline_mod
 from .backends.base import ClaudeboltError
 
 # --------------------------------------------------------------------------
@@ -71,6 +72,7 @@ class PassEntry:
     order: int = 0  # 1-based position in the emitted list
     changed: bool = True  # did this pass modify the IR?
     filename: str = ""
+    pipeline: str = ""  # see pipeline.py: frontend/middle/target-ir/isel/codegen
 
 
 # --------------------------------------------------------------------------
@@ -214,11 +216,46 @@ def parse_dump(text: str, fmt: str = "auto") -> list[PassEntry]:
     return entries
 
 
+#: an LLVM metadata definition line, e.g. ``!42 = !DILocation(line: 7, ...)``
+_MD_DEF_RE = re.compile(r"^(?P<id>![0-9]+) = (?P<body>.*)$")
+
+#: a metadata reference anywhere in a line
+_MD_REF_RE = re.compile(r"![0-9]+")
+
+
+def collect_metadata_closure(lines: list[str], kept: list[str]) -> list[str]:
+    """Metadata definitions from `lines` reachable from the text in `kept`.
+
+    A module-scope dump filtered down to one function loses the ``!N = !DI...``
+    table at the bottom, which would leave every ``!dbg !N`` in the body
+    dangling and the source view with nothing to resolve.  Walking the
+    references keeps each pass file self-contained without carrying the whole
+    module's metadata (144 kernel instantiations' worth, for the conv kernel).
+    """
+    defs: dict[str, str] = {}
+    for ln in lines:
+        m = _MD_DEF_RE.match(ln)
+        if m:
+            defs.setdefault(m.group("id"), ln)
+
+    seen: set[str] = set()
+    queue = [ref for ln in kept for ref in _MD_REF_RE.findall(ln)]
+    while queue:
+        ref = queue.pop()
+        if ref in seen or ref not in defs:
+            continue
+        seen.add(ref)
+        queue += _MD_REF_RE.findall(defs[ref])
+
+    return [defs[r] for r in sorted(seen, key=lambda s: int(s[1:]))]
+
+
 def filter_module_to_function(text: str, func: str) -> str:
     """Retain only `func`'s definition from a module-scope LLVM IR dump.
 
     Module header lines (``; ModuleID``, ``source_filename``, ``target ...``)
-    are kept so the result still reads as IR.  If `func` is not defined in
+    are kept so the result still reads as IR, as is the metadata the body
+    references (see `collect_metadata_closure`).  If `func` is not defined in
     `text`, the input is returned unchanged.
     """
     lines = text.split("\n")
@@ -249,7 +286,10 @@ def filter_module_to_function(text: str, func: str) -> str:
 
     if not out:
         return text
-    return "\n".join(header + ([""] if header else []) + out).strip("\n")
+    md = collect_metadata_closure(lines, out)
+    return "\n".join(
+        header + ([""] if header else []) + out + ([""] + md if md else [])
+    ).strip("\n")
 
 
 def build_pass_list(entries: list[PassEntry], filter_func: str | None = None) -> list[PassEntry]:
@@ -294,6 +334,7 @@ def build_pass_list(entries: list[PassEntry], filter_func: str | None = None) ->
 
     for i, e in enumerate(emitted, start=1):
         e.order = i
+        e.pipeline = pipeline_mod.classify(e.name, e.level, e.arg)
     return emitted
 
 
@@ -333,6 +374,7 @@ def write_pass_files(
             f"// Pass: {e.name}",
             f"// Phase: {e.phase}",
             f"// Stage: {e.level}",
+            f"// Pipeline: {e.pipeline}",
             f"// Order: {e.order}",
             f"// Changed: {'yes' if e.changed else 'no'}",
         ]
@@ -361,12 +403,19 @@ def write_passes_table(
         f"Changed:      {changed}",
         f"Unchanged:    {len(entries) - changed}",
         "",
-        f"{'#':>4}  {'Level':<8}  {'Chg':<4}  {'Pass Name':<58}  File",
-        f"{'-' * 4}  {'-' * 8}  {'-' * 4}  {'-' * 58}  {'-' * 40}",
+        "By pipeline phase:",
+        *(
+            f"  {ph:<10} {sum(1 for e in entries if e.pipeline == ph)}"
+            for ph in pipeline_mod.PHASES
+            if any(e.pipeline == ph for e in entries)
+        ),
+        "",
+        f"{'#':>4}  {'Level':<8}  {'Phase':<10}  {'Chg':<4}  {'Pass Name':<58}  File",
+        f"{'-' * 4}  {'-' * 8}  {'-' * 10}  {'-' * 4}  {'-' * 58}  {'-' * 40}",
     ]
     for e in entries:
         lines.append(
-            f"{e.order:>4}  {e.level:<8}  {'yes' if e.changed else 'no':<4}  "
+            f"{e.order:>4}  {e.level:<8}  {e.pipeline:<10}  {'yes' if e.changed else 'no':<4}  "
             f"{e.name[:58]:<58}  {e.filename}"
         )
     path.write_text("\n".join(lines) + "\n")
