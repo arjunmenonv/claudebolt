@@ -70,6 +70,72 @@ def test_mlir_marker_format():
 
 
 # --------------------------------------------------------------------------
+# Mixed MLIR + LLVM dumps (what a Triton compile emits)
+# --------------------------------------------------------------------------
+
+# Triton runs an MLIR pipeline and then LLVM's, into the same stderr.  The two
+# disagree about markers: MLIR prints Before-only, LLVM prints After.
+MIXED = (
+    "// -----// IR Dump Before Inliner (inline) ('builtin.module' operation) //----- //\n"
+    "module { tt.func @k() { tt.return } }\n"
+    "// -----// IR Dump Before Canonicalizer (canonicalize) "
+    "('tt.func' operation: @k) //----- //\n"
+    "module { tt.func @k() { tt.return } }\n"
+    "; *** IR Dump After Annotation2MetadataPass on [module] ***\n"
+    "define void @k() { ret void }\n"
+    "; *** IR Dump After InferFunctionAttrsPass on [module] ***\n"
+    "define void @k() { ret void }\n"
+)
+
+
+def test_detect_format_spots_a_mixed_dump():
+    assert pp.detect_format(MIXED) == "mixed"
+
+
+def test_mixed_dump_parses_both_dialects():
+    entries = pp.parse_dump(MIXED, fmt="mixed")
+    assert [e.dialect for e in entries] == ["mlir", "mlir", "llvm", "llvm"]
+
+
+def test_mixed_dump_keeps_the_mlir_half():
+    """LLVM's `After` markers must not suppress MLIR's `Before`-only ones.
+
+    Pairing Before/After across the whole dump drops every MLIR pass, which
+    silently costs the entire Triton pipeline.
+    """
+    entries = pp.build_pass_list(pp.parse_dump(MIXED, fmt="mixed"))
+    assert [e.name for e in entries] == [
+        "Inliner",
+        "Canonicalizer",
+        "Annotation2MetadataPass",
+        "InferFunctionAttrsPass",
+    ]
+
+
+def test_mixed_dump_numbering_is_continuous():
+    entries = pp.build_pass_list(pp.parse_dump(MIXED, fmt="mixed"))
+    assert [e.order for e in entries] == [1, 2, 3, 4]
+
+
+def test_mlir_scope_note_is_split_out_of_the_name():
+    """Newer MLIR appends the operation the pass ran on.
+
+    Left in place it lands in every filename and stops pass names matching.
+    """
+    entries = pp.parse_dump(MIXED, fmt="mixed")
+    assert entries[0].name == "Inliner"
+    assert entries[0].scope == "builtin.module"
+    assert entries[1].name == "Canonicalizer"
+    assert entries[1].arg == "canonicalize"
+    assert entries[1].scope == "@k"
+
+
+def test_unknown_format_is_rejected():
+    with pytest.raises(ClaudeboltError, match="unknown pass-dump format"):
+        pp.parse_dump(MIXED, fmt="wat")
+
+
+# --------------------------------------------------------------------------
 # Ordering / numbering / table
 # --------------------------------------------------------------------------
 

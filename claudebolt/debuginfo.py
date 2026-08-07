@@ -291,7 +291,9 @@ def build_correlation(
     preserving the shape of what was generated; `ll_total`/`s_total` record how
     many there really were.
     """
-    canon = lambda p: canonical_path(p, base_dir)  # noqa: E731
+    def canon(p: str) -> str:
+        return canonical_path(p, base_dir)
+
     out: dict[str, dict[str, Any]] = {}
 
     def bucket(key: str) -> dict[str, Any]:
@@ -352,7 +354,9 @@ def build_source_index(
     used to resolve the relative paths the compiler emits (`canonical_path`).
     """
     index = SourceIndex()
-    canon = lambda p: canonical_path(p, base_dir)  # noqa: E731
+
+    def canon(p: str) -> str:
+        return canonical_path(p, base_dir)
 
     counts: dict[str, int] = {}
     for key, n in (count_asm_lines(asm_text) if asm_text else {}).items():

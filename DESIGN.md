@@ -1,11 +1,18 @@
 # Claudebolt (HIP / LLVM edition) — Design & Handoff Doc
 
-> Status: **design only, not yet implemented.** This document is the context
-> bridge for the agent picking this up. Read it fully before writing code.
-> It is grounded in (a) the project spec at
-> `project/conv/design/spec.md` ("Sub-Agent side quest: Godbolt like IR
-> analysis tool") and (b) the existing Triton prototype at
+> Status: **implemented** for the HIP/LLVM and Triton backends; this document
+> is kept as the design record and the context bridge for the next agent (the
+> TileIR / cuTile / CuTe DSL backends are still open — see the README section
+> "Extending to support Tile IR and CuTe DSL"). It is grounded in (a) the
+> project spec at `project/conv/design/spec.md` ("Sub-Agent side quest:
+> Godbolt like IR analysis tool") and (b) the original Triton prototype at
 > `an-internal-prototype/`.
+>
+> What shipped beyond the original plan: the Triton backend runs the kernel
+> script in a subprocess and reads its cache rather than driving a binary; the
+> pass parser gained a ``mixed`` mode for dumps that carry an MLIR pipeline
+> followed by LLVM's; and a source ↔ IR ↔ assembly correlation view was added.
+> The milestones in §8 are historical.
 
 ---
 

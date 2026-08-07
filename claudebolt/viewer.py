@@ -48,7 +48,7 @@ def _read_header(text: str) -> tuple[dict[str, str], str]:
     """Split a pass file into its ``// Key: value`` header and its body."""
     meta: dict[str, str] = {}
     lines = text.split("\n")
-    body_start = 0
+    body_start = 0  # no separator found -> treat the whole text as the body
     for i, line in enumerate(lines):
         if line.startswith("// ====="):
             body_start = i + 1
@@ -56,8 +56,6 @@ def _read_header(text: str) -> tuple[dict[str, str], str]:
         if line.startswith("// ") and ": " in line:
             key, _, val = line[3:].partition(": ")
             meta[key.strip().lower()] = val.strip()
-    else:
-        body_start = 0
     return meta, "\n".join(lines[body_start:]).strip("\n")
 
 

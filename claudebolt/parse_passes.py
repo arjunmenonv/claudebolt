@@ -55,6 +55,12 @@ _MLIR_RE = re.compile(
     r"^//\s*-+//\s*IR Dump\s+(?P<phase>Before|After)\s+(?P<name>.+?)\s*//-+\s*//$"
 )
 
+# Newer MLIR appends the operation the pass ran on, which Triton always emits:
+#   ... Canonicalizer (canonicalize) ('tt.func' operation: @add_kernel) ...
+# Left in the name it would leak into every filename and defeat pass-name
+# matching, so it is peeled off into `scope`.
+_MLIR_SCOPE_RE = re.compile(r"\s*\('(?P<op>[^']+)'\s+operation(?::\s*(?P<sym>[^)]+))?\)$")
+
 #: name -> the tail "(pass-arg)" that legacy LLVM appends
 _ARG_SUFFIX_RE = re.compile(r"^(?P<name>.*?)\s*\((?P<arg>[\w.\-]+)\)$")
 
@@ -67,6 +73,10 @@ class PassEntry:
     name: str  # human-readable pass name
     scope: str = ""  # "[module]" / function name / ""
     level: str = "llvm"  # IR level, e.g. "llvm" / "mir" / "ttgir"
+    #: which marker dialect this came from, "llvm" or "mlir".  Unlike `level`,
+    #: a backend's `level_classifier` never rewrites it, so Before/After pairing
+    #: can still tell the two halves of a mixed dump apart.
+    dialect: str = "llvm"
     content: str = ""
     arg: str = ""  # the "(pass-arg)" spelling, when present
     order: int = 0  # 1-based position in the emitted list
@@ -93,6 +103,29 @@ def _split_arg(name: str) -> tuple[str, str]:
     if m:
         return m.group("name").strip(), m.group("arg")
     return name.strip(), ""
+
+
+def _match_mlir(line: str) -> tuple[PassEntry, str] | None:
+    """Parse an MLIR marker line into a fresh `PassEntry`.
+
+    Returns ``(entry, "")`` or ``None`` if `line` is not a marker.  MLIR keeps
+    the marker on its own line, so there is never trailing IR to hand back.
+    """
+    m = _MLIR_RE.match(line)
+    if m is None:
+        return None
+
+    body = m.group("name").strip()
+    scope = ""
+    note = _MLIR_SCOPE_RE.search(body)
+    if note:
+        body = body[: note.start()].strip()
+        scope = (note.group("sym") or note.group("op") or "").strip()
+    name, arg = _split_arg(body)
+    entry = PassEntry(
+        phase=m.group("phase"), name=name, arg=arg, scope=scope, level="mlir", dialect="mlir"
+    )
+    return entry, ""
 
 
 def _match_llvm(line: str) -> tuple[PassEntry, str] | None:
@@ -126,17 +159,30 @@ def _match_llvm(line: str) -> tuple[PassEntry, str] | None:
         arg=arg,
         scope=scope,
         level="mir" if m.group("cmt") == "#" else "llvm",
+        dialect="llvm",
     )
     return entry, rest if rest.strip() else ""
 
 
 def detect_format(text: str) -> str:
-    """Guess the marker dialect of a raw dump."""
+    """Guess the marker dialect of a raw dump.
+
+    Returns ``"mixed"`` when both dialects appear, which is what a Triton run
+    produces: an MLIR pipeline down to the LLVM dialect, then LLVM's own
+    pipeline on the way to machine code.
+    """
+    seen_mlir = seen_llvm = False
     for line in text.split("\n"):
-        if _MLIR_RE.match(line):
-            return "mlir"
-        if _match_llvm(line) is not None:
-            return "llvm"
+        if not seen_mlir and _MLIR_RE.match(line):
+            seen_mlir = True
+        elif not seen_llvm and _match_llvm(line) is not None:
+            seen_llvm = True
+        if seen_mlir and seen_llvm:
+            return "mixed"
+    if seen_mlir:
+        return "mlir"
+    if seen_llvm:
+        return "llvm"
     raise ClaudeboltError(
         "no IR dump markers found; expected '*** IR Dump After ... ***' (LLVM) "
         "or '// -----// IR Dump Before ... //----- //' (MLIR)"
@@ -145,7 +191,7 @@ def detect_format(text: str) -> str:
 
 def classify_level(marker_level: str, content: str, fmt: str) -> str:
     """Refine the IR level using the dump body."""
-    if fmt != "llvm":
+    if fmt not in ("llvm", "mixed") or marker_level == "mlir":
         return marker_level
     head = content[:4000]
     if re.search(r"^\s*(body:|bb\.\d|---\s*\|)", head, re.M) or "MachineFunctionProperties" in head:
@@ -170,8 +216,10 @@ def parse_dump(text: str, fmt: str = "auto") -> list[PassEntry]:
 
     if fmt == "auto":
         fmt = detect_format(text)
-    if fmt not in ("llvm", "mlir"):
-        raise ClaudeboltError(f"unknown pass-dump format {fmt!r} (expected 'llvm' or 'mlir')")
+    if fmt not in ("llvm", "mlir", "mixed"):
+        raise ClaudeboltError(
+            f"unknown pass-dump format {fmt!r} (expected 'llvm', 'mlir' or 'mixed')"
+        )
 
     entries: list[PassEntry] = []
     cur: PassEntry | None = None
@@ -180,14 +228,13 @@ def parse_dump(text: str, fmt: str = "auto") -> list[PassEntry]:
     for line in text.split("\n"):
         if fmt == "llvm":
             hit = _match_llvm(line)
+        elif fmt == "mlir":
+            hit = _match_mlir(line)
         else:
-            m = _MLIR_RE.match(line)
-            name, arg = _split_arg(m.group("name").strip()) if m else ("", "")
-            hit = (
-                (PassEntry(phase=m.group("phase"), name=name, arg=arg, level="mlir"), "")
-                if m
-                else None
-            )
+            # The two dialects are unambiguous - one marker starts with `//`,
+            # the other with `***` - so a single stream can carry both.  Triton
+            # emits exactly that: an MLIR pipeline followed by LLVM's.
+            hit = _match_mlir(line) or _match_llvm(line)
 
         if hit is None:
             if cur is not None:
@@ -306,6 +353,32 @@ def build_pass_list(entries: list[PassEntry], filter_func: str | None = None) ->
             if e.level == "llvm":
                 e.content = filter_module_to_function(e.content, filter_func)
 
+    # A Triton dump carries both dialects, and they disagree about markers:
+    # MLIR prints Before-only, LLVM prints After.  Deciding that globally would
+    # make the LLVM half's `After` markers suppress the whole MLIR half, so each
+    # contiguous run of one dialect is paired on its own terms.
+    emitted: list[PassEntry] = []
+    for run in _dialect_runs(entries):
+        emitted.extend(_pair_blocks(run))
+
+    for i, e in enumerate(emitted, start=1):
+        e.order = i
+        e.pipeline = pipeline_mod.classify(e.name, e.level, e.arg)
+    return emitted
+
+
+def _dialect_runs(entries: list[PassEntry]) -> list[list[PassEntry]]:
+    """Split `entries` into maximal runs of the same marker dialect."""
+    runs: list[list[PassEntry]] = []
+    for e in entries:
+        if not runs or runs[-1][0].dialect != e.dialect:
+            runs.append([])
+        runs[-1].append(e)
+    return runs
+
+
+def _pair_blocks(entries: list[PassEntry]) -> list[PassEntry]:
+    """Pair Before/After markers within one dialect; see `build_pass_list`."""
     has_after = any(e.phase == "After" for e in entries)
     emitted: list[PassEntry] = []
 
@@ -332,9 +405,6 @@ def build_pass_list(entries: list[PassEntry], filter_func: str | None = None) ->
             e.phase = "After"
             emitted.append(e)
 
-    for i, e in enumerate(emitted, start=1):
-        e.order = i
-        e.pipeline = pipeline_mod.classify(e.name, e.level, e.arg)
     return emitted
 
 
@@ -470,7 +540,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Split a raw compiler IR dump into per-pass files")
     ap.add_argument("dump_file")
     ap.add_argument("output_dir")
-    ap.add_argument("--format", default="auto", choices=["auto", "llvm", "mlir"])
+    ap.add_argument("--format", default="auto", choices=["auto", "llvm", "mlir", "mixed"])
     ap.add_argument("--kernel-name", default="kernel")
     ap.add_argument("--filter-func", default=None, help="retain only this function's IR")
     args = ap.parse_args(argv)

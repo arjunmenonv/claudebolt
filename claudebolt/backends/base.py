@@ -65,7 +65,8 @@ class RawDumps:
         Ordered IR levels this backend emits, e.g. ``["llvm", "mir"]`` or
         ``["ttir", "ttgir", "llir"]``.  Drives the viewer's filter chips.
     pass_dump_format:
-        Which marker dialect `parse_passes` should use: ``"llvm"`` or ``"mlir"``.
+        Which marker dialect `parse_passes` should use: ``"llvm"``, ``"mlir"``,
+        or ``"mixed"`` (an MLIR pipeline followed by LLVM's, as Triton emits).
     raw_pass_dump:
         Raw compiler stderr from ``-print-after-all`` (or the MLIR equivalent).
     stages:

@@ -14,6 +14,10 @@ CONTAINER="${CLAUDEBOLT_CONTAINER:-claudebolt-dev}"
 IMAGE="${CLAUDEBOLT_IMAGE:-rocm/composable_kernel:ck_ub24.04_rocm7.13_develop}"
 HOST_ROOT="${CLAUDEBOLT_HOST_ROOT:-/path/to/home}"
 WORKDIR="/workspace/claudebolt"
+# Images differ in where they keep their Python: the CK image uses the system
+# one, rocm/pytorch keeps torch and triton in a venv.  Overridable so the same
+# script drives both.
+CONTAINER_PATH="${CLAUDEBOLT_PATH:-/usr/lib/llvm-18/bin:/opt/rocm/bin:/opt/rocm/lib/llvm/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}"
 HOST_UID="$(id -u)"
 HOST_GID="$(id -g)"
 
@@ -34,7 +38,7 @@ fi
 set +e
 docker exec -w "$WORKDIR" \
     -e PYTHONPATH="$WORKDIR" \
-    -e PATH="/usr/lib/llvm-18/bin:/opt/rocm/bin:/opt/rocm/lib/llvm/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+    -e PATH="$CONTAINER_PATH" \
     "$CONTAINER" "$@"
 rc=$?
 set -e

@@ -77,11 +77,12 @@ def update_latest_symlink(artifacts_root: Path, run_dir: Path) -> Path:
     `artifacts/`) can follow it.
     """
     latest = Path(artifacts_root) / "latest"
-    if latest.is_symlink() or latest.exists():
-        if latest.is_symlink() or latest.is_file():
-            latest.unlink()
-        else:
-            raise ClaudeboltError(f"{latest} exists and is not a symlink; refusing to replace it")
+    if latest.is_symlink() or latest.is_file():
+        # a symlink (possibly dangling) or a stray file is ours to replace
+        latest.unlink()
+    elif latest.exists():
+        # a real directory named "latest" is not - clobbering it would be surprising
+        raise ClaudeboltError(f"{latest} exists and is not a symlink; refusing to replace it")
     latest.symlink_to(Path(run_dir).name)
     return latest
 

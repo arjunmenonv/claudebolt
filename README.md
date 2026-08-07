@@ -1,9 +1,12 @@
 # claudebolt
 
-A Godbolt-style IR and assembly explorer for HIP kernels on AMD GPUs. Point it
-at a kernel source file; it compiles the kernel, captures every LLVM pass, the
+A Godbolt-style IR and assembly explorer for GPU kernels on AMD. Point it at a
+kernel source file; it compiles the kernel, captures every compiler pass, the
 final GCN assembly, register/occupancy figures and `llvm-mca` timings, and
 writes a self-contained `viewer.html` you can open in a browser.
+
+Two backends: **`hip`** for HIP/C++ kernels, and **`triton`** for Triton
+kernels (see [Triton kernels](#triton-kernels)).
 
 The design rationale lives in [`DESIGN.md`](DESIGN.md). This file is about
 running it.
@@ -15,10 +18,13 @@ running it.
 - [Requirements](#requirements)
 - [Quick start](#quick-start)
 - [Telling claudebolt how to compile your kernel](#telling-claudebolt-how-to-compile-your-kernel)
+- [Triton kernels](#triton-kernels)
 - [Opening the viewer](#opening-the-viewer)
 - [What lands in the artifacts directory](#what-lands-in-the-artifacts-directory)
 - [Common options](#common-options)
 - [Reading the viewer](#reading-the-viewer)
+- [Code structure](#code-structure)
+- [Extending to support Tile IR and CuTe DSL](#extending-to-support-tile-ir-and-cute-dsl)
 - [Troubleshooting](#troubleshooting)
 - [Development](#development)
 
@@ -28,7 +34,8 @@ running it.
 
 | Need | Why | Without it |
 |---|---|---|
-| `hipcc` (ROCm) | compiles the kernel | nothing works |
+| `hipcc` (ROCm) | compiles HIP kernels | the `hip` backend won't work |
+| `triton` + a GPU | compiles Triton kernels | the `triton` backend won't work |
 | Python 3.11+ | `tomllib` for `claudebolt.toml` | won't start |
 | `llvm-mca` | static cycle estimates | MCA tab says unavailable |
 | `llvm-objdump` | disassembly stage | Disassembly stage missing |
@@ -36,9 +43,15 @@ running it.
 
 There are no Python dependencies beyond the standard library.
 
-Everything except Python comes from the ROCm container, which `dev.sh` manages
-for you. **`hipcc` is not on the host**, so collection runs inside the
-container.
+Only *collection* needs a toolchain. Analysis and the viewer need neither ROCm
+nor Triton, so artifacts collected on a GPU box open on a laptop.
+
+The toolchains come from containers, which the wrapper scripts manage:
+
+| Script | Container | Use for |
+|---|---|---|
+| `./dev.sh` | ROCm + CK (`hipcc`) | the `hip` backend |
+| `./triton.sh` | `rocm/pytorch` (torch + Triton) | the `triton` backend |
 
 ---
 
@@ -127,6 +140,63 @@ See [`examples/conv_hip.toml`](examples/conv_hip.toml) for a worked example.
 command line override what was found, and `-I`, `-D` and `--flag` are always
 *appended*. If none of the three yield anything, you get an error listing
 which of the three to fix.
+
+---
+
+## Triton kernels
+
+A Triton kernel is compiled from inside Python, not by a compiler binary, so
+the `triton` backend takes a Python **script** rather than a translation unit
+and runs it:
+
+```bash
+./triton.sh python3 -m claudebolt --backend triton --source examples/triton_add.py
+```
+
+The script must actually launch the kernel — compilation happens on first
+launch. Anything after that is optional; a correctness check is a good idea
+since you are looking at the code it generated.
+
+### What you get
+
+A Triton compile runs *two* pipelines back to back, and both are captured:
+
+| Level | What it is |
+|---|---|
+| `ttir` | Triton IR, before the GPU knows about it |
+| `ttgir` | Triton GPU IR — layouts, coalescing, pipelining, MFMA selection |
+| `llir` | after conversion to the LLVM dialect |
+| `llvm` / `mir` | LLVM's own pipeline, down to GCN |
+
+For the vector add in `examples/` on gfx1201 that is 343 passes. The Python
+source is correlated against both LLVM IR and the final assembly, so the
+Source and Correlate tabs work the same as they do for HIP.
+
+Register and occupancy figures come from the generated assembly, and Triton's
+own launch-config facts (`num_warps`, `num_stages`, shared bytes) are merged in
+alongside — they appear nowhere in the assembly.
+
+### How it works, and why it matters
+
+claudebolt never imports Triton. It runs your script as a subprocess with
+Triton's dump switches enabled and a private `TRITON_CACHE_DIR`, then reads the
+IR back out of that cache. Two consequences:
+
+- **Artifacts outlive the environment.** Nothing downstream of collection needs
+  Triton or a GPU, so a run collected on a GPU box opens anywhere.
+- **Runs are reproducible.** `TRITON_ALWAYS_COMPILE=1` is set for you.
+  Otherwise a warm cache gives you a script that ran fine and an empty pass
+  timeline.
+
+### Options
+
+| Flag | Effect |
+|---|---|
+| `--kernel NAME` | pick a kernel when the script compiles several (default: the largest) |
+| `--flag ARG` | passed through to the script's `argv` |
+| `--timeout N` | raise if the script is slow to compile (default 900s) |
+
+Selecting a kernel that was not compiled lists the ones that were.
 
 ---
 
@@ -273,6 +343,133 @@ for register spilling or exceeding the VGPR encoding cap.
 
 ---
 
+## Code structure
+
+claudebolt is one Python package with no third-party dependencies. The design
+splits cleanly into a **collection** half (needs the toolchain) and an
+**analysis + viewer** half (needs neither), joined by the `RawDumps` contract
+and the on-disk artifact layout. Adding a compiler means writing one `Backend`;
+nothing downstream changes.
+
+```
+claudebolt/
+├── cli.py            argument parsing; the `python3 -m claudebolt` entry point
+├── collect.py        drives a Backend, writes the artifact directory + symlink
+├── backends/
+│   ├── base.py       the Backend ABC + the Opts / RawDumps dataclasses
+│   ├── hip_llvm.py   hipcc: flag resolution, -print-after-all, objdump, mca
+│   └── triton.py     runs a Triton script in a subprocess, reads its cache
+├── parse_passes.py   split a raw pass dump into NNN_<level>_<pass>.<ext> files
+├── pipeline.py       classify a pass as frontend/middle/target-ir/isel/codegen
+├── resources.py      parse .amdgpu_metadata → VGPR/SGPR/LDS + occupancy model
+├── mca.py            run + parse llvm-mca (with graceful "unavailable" paths)
+├── debuginfo.py      source ↔ IR ↔ assembly correlation from line tables
+├── viewer.py         render the self-contained viewer.html (inlined CSS/JS)
+└── serve.py          no-cache static server rooted at artifacts/
+```
+
+**The contract between the halves** lives in `backends/base.py`:
+
+- **`Opts`** — everything a backend needs to run: source, arch, flags, timeouts,
+  and a free-form `backend_options` dict for backend-specific knobs.
+- **`RawDumps`** — everything a backend produces: the raw per-pass dump text and
+  its marker dialect (`pass_dump_format`), the final-stage artifacts keyed by
+  extension (`stages`), resource stats, MCA, per-level file extensions, and an
+  optional `level_classifier` callback that refines each pass's IR level.
+
+**Data flow for one run:**
+
+```
+cli → collect.run(backend, opts)
+        backend.collect(opts) ................ RawDumps        (toolchain half)
+        parse_passes.split_dump(raw_dump) .... NNN_*.<ext> + COMPILER_PASSES.txt
+        debuginfo.build_source_index/…       . sources.json + correlation.json
+        (resources.json / mca.json written straight from RawDumps)
+        viewer.generate(run_dir) ............. viewer.html     (analysis half)
+```
+
+The split is enforced, not just conventional: `viewer.py`, `collect.py` and
+`parse_passes.py` import no backend and no toolchain, so a run collected on a
+GPU box regenerates its viewer on a laptop. A test
+(`test_analysis_does_not_import_triton`) guards this.
+
+**Pass-dump dialects** `parse_passes` understands: `llvm` (`*** IR Dump After
+… ***`), `mlir` (`// -----// IR Dump Before … //----- //`), and `mixed` — a
+single stream carrying an MLIR pipeline followed by LLVM's, which is exactly
+what a Triton compile emits.
+
+---
+
+## Extending to support Tile IR and CuTe DSL
+
+> This section is written for an agent picking up the next backends. It records
+> what was learned scouting the target environment and the exact hooks to use.
+> Read [`DESIGN.md`](DESIGN.md) §5 first for the `Backend` contract.
+
+Both **cuTile-python** (imports as `cuda.tile`) and the **CuTe DSL**
+(`cutlass.cute`, from the `nvidia-cutlass-dsl` wheel) are Python-driven,
+MLIR-based JIT compilers targeting NVIDIA. Architecturally they are much closer
+to the Triton backend than to the HIP one: there is no compiler *binary* to
+invoke, so the pattern is **run the user's Python in a subprocess with dump
+switches on, then read the IR back out**. `backends/triton.py` is the template
+to copy.
+
+### What already generalises
+
+- **`parse_passes` handles the markers.** These compilers dump MLIR (`// IR
+  Dump Before …`) and, at the end, LLVM (`*** IR Dump After …`). The existing
+  `mlir` and `mixed` formats parse both — no parser changes expected.
+- **The `mixed` split logic** (`_dialect_runs` / `_pair_blocks`) already copes
+  with MLIR being *Before*-only while LLVM is *After*-only. Reuse it.
+- **`pipeline.classify`** already maps `tileir` → target-ir. A new dialect just
+  needs an entry in `_LEVEL_PHASE`.
+- **The viewer, collect, serve, debuginfo layers are backend-agnostic.** A new
+  level shows up as a filter chip automatically once it appears in `ir_levels`
+  and `LEVEL_LABELS`.
+- **`tileir`** is already listed in `parse_passes.DEFAULT_LEVEL_EXT`,
+  `collect.STAGE_LABELS/STAGE_ORDER`, `pipeline`, and `viewer.LEVEL_LABELS`.
+
+### The hooks to fill in (per backend)
+
+1. **A new `Backend` subclass** in `backends/`, registered in
+   `backends/__init__.py` `_REGISTRY` (lazy import — keep it that way so the
+   analysis host never imports the toolchain).
+2. **`ir_levels`, `level_ext`, `pass_dump_format`** class attributes. For a
+   TileIR-capable Triton fork this is `["ttir", "tileir", "llir", …]`; for CuTe
+   DSL it is whatever dialect chain the DSL prints.
+3. **A `level_classifier`** (see `triton.classify_levels`) that walks the pass
+   list and labels each MLIR pass with the dialect it *produces*, keyed off the
+   conversion-pass boundaries. TileIR's boundary in the vendor fork is
+   `ConvertTritonToCudaTile` / `triton-to-tileir`; the *original* Triton
+   prototype's `parse_ir_dump.py` (in `prototype-repo/…/claudebolt/`) has the
+   exact pass-name lists — mine them.
+4. **A dump environment** (see `triton.dump_env`): the env vars that make the
+   compiler print every pass and keep line info, plus a private cache/`always
+   compile` switch so a warm cache doesn't yield an empty timeline. Discover the
+   real variable names from the DSL's docs — do not guess.
+5. **Resource parsing.** This is the one part that does **not** carry over: the
+   HIP/`resources.py` parser reads AMD `.amdgpu_metadata`. NVIDIA targets lower
+   to PTX/cubin, so registers/spills/smem come from `ptxas -v` or `nvdisasm`
+   instead. Write an NVIDIA analogue of `parse_amdgpu_metadata`; the occupancy
+   model is SM-based, not WGP-based, so it is a fresh derivation.
+
+### Environment notes (NVIDIA GPU box, for whoever continues)
+
+- Container **`torch_container`** has both `cuda.tile` **1.2.0** and
+  `cutlass.cute` **4.3.5**, plus Triton 3.6 — a single place to build and test.
+- Sample kernels live under `/path/to/samples/`: `cuTile-EarlyAccess/`
+  (cuTile samples: VectorAddition, MatMul, AttentionFMHA, …), `cutile-python/`
+  (source tree), and `Triton-to-tile-IR/` (the Triton→TileIR path).
+- **Open question, still unresolved:** the exact dump switch / API each DSL uses
+  to emit per-pass IR. That is the first thing to pin down — everything else
+  follows the Triton backend.
+- **Test discipline:** capture one real dump per backend as a fixture and unit
+  test the classifier against it, exactly as `tests/test_parse_passes.py` does
+  for the Triton `mixed` dump. Do not add a code path you cannot test against
+  real output.
+
+---
+
 ## Troubleshooting
 
 **`cannot determine compile flags for <file>`**
@@ -304,17 +501,26 @@ falls back to the raw symbol.
 ## Development
 
 ```bash
-./dev.sh pytest -q               # full suite, in the container
-pytest -q                        # unit tests, on the host
-pytest -q -m "not integration"   # skip anything needing hipcc
+./dev.sh pytest -q               # full suite, in the ROCm container
+./triton.sh pytest -q            # full suite, in the Triton container
+pytest -q                        # unit tests, on the host (no toolchain)
+pytest -q -m "not integration"   # skip anything needing a compiler
 ```
+
+The unit tests need no GPU or compiler and cover the parsers, classifiers,
+flag resolution, resource/occupancy maths, viewer generation and both
+backends' cache/dump handling (the toolchain is faked). Only the
+`integration`-marked tests shell out to a real `hipcc`/Triton.
 
 `dev.sh` creates or starts a container named `claudebolt-dev` from the ROCm
 image, mounts the host tree at `/workspace`, and hands file ownership back
-to you on exit. Override with `CLAUDEBOLT_CONTAINER`, `CLAUDEBOLT_IMAGE` or
-`CLAUDEBOLT_HOST_ROOT`.
+to you on exit. Override with `CLAUDEBOLT_CONTAINER`, `CLAUDEBOLT_IMAGE`,
+`CLAUDEBOLT_HOST_ROOT` or `CLAUDEBOLT_PATH`. `triton.sh` is the same wrapper
+pointed at a `rocm/pytorch` (torch + Triton) container.
 
 Adding a backend means implementing the `Backend` ABC in
 `claudebolt/backends/base.py` and registering it in `backends/__init__.py`.
 Nothing in `collect.py` or `viewer.py` knows about hipcc — they consume only
-the `RawDumps` contract.
+the `RawDumps` contract. See
+[Extending to support Tile IR and CuTe DSL](#extending-to-support-tile-ir-and-cute-dsl)
+for a worked plan.
