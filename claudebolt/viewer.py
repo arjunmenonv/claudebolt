@@ -1523,13 +1523,18 @@ const _psState = new WeakMap();
 function paneSearch(container){
   if (!container) return;
   let s = _psState.get(container);
-  if (s) { s.bar.classList.add("open"); s.inp.focus(); s.inp.select(); return; }
+  // reuse the existing bar unless a re-render detached it (e.g. renderMca
+  // rebuilds #mca.innerHTML on a variant/region change), in which case rebuild
+  if (s && s.bar.isConnected) { s.bar.classList.add("open"); s.inp.focus(); s.inp.select(); return; }
+  if (s) _psState.delete(container);
   const bar = document.createElement("div");
   bar.className = "pane-search open";
   bar.innerHTML = `<input placeholder="find…"><span class="count"></span>` +
     `<button class="prev">▲</button><button class="next">▼</button><button class="close">✕</button>`;
-  const pre = container.querySelector("pre") || container;
-  container.insertBefore(bar, pre);
+  // search a <pre> when the pane has one (Stages, Correlate); otherwise search
+  // the whole panel so table views (the MCA tab) are covered too
+  const pre = container.querySelector("pre");
+  container.insertBefore(bar, pre || container.firstChild);
   const inp = bar.querySelector("input"), cnt = bar.querySelector(".count");
   s = {bar, inp, hits:[], cur:-1, overlay:null};
   _psState.set(container, s);
@@ -1538,9 +1543,13 @@ function paneSearch(container){
     s.hits = []; s.cur = -1;
     const q = inp.value;
     if (!q){ cnt.textContent = ""; return; }
-    const target = pre.tagName === "PRE" ? pre : container.querySelector("pre");
+    const target = pre || container;
     if (!target){ cnt.textContent = ""; return; }
-    const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
+    // skip the search bar's own text (its buttons / counter) when walking the
+    // whole panel, so those never show up as matches
+    const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT, {
+      acceptNode: n => bar.contains(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
+    });
     const ql = q.toLowerCase();
     const ranges = [];
     while (walker.nextNode()){
