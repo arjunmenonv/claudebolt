@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import mca as mca_mod
+from .. import prune
 from .. import resources as res_mod
 from .base import Backend, ClaudeboltError, Opts, RawDumps
 
@@ -562,9 +563,19 @@ class HipLlvmBackend(Backend):
                 elif not objdump:
                     log.append("llvm-objdump not found; skipping disassembly")
 
+            # --keep resolves human-readable fragments to the exact mangled
+            # symbols -filter-print-funcs needs, and doubles as the slice set
+            keep_syms: set[str] = set()
+            if opts.keep and dumps.stages.get("s"):
+                keep_syms = set(prune.resolve_symbols_from_asm(dumps.stages["s"], opts.keep))
+                if not keep_syms:
+                    log.append(f"warning: --keep {opts.keep} matched no kernel; keeping all")
+
             # --- per-pass dump ------------------------------------------
             if opts.run_passes:
                 filter_funcs = opts.filter_funcs
+                if not filter_funcs and keep_syms:
+                    filter_funcs = ",".join(sorted(keep_syms))
                 if not filter_funcs and dumps.stages.get("s"):
                     filter_funcs = self._auto_filter(dumps.stages["s"], kernel, log)
                 argv = dump_argv(
@@ -595,12 +606,34 @@ class HipLlvmBackend(Backend):
                 kernel_name=kernel,
             )
 
+        # --- keep only the requested instantiations --------------------
+        # Done after resources so the slice can reuse the mangled names, and
+        # before mca so mca analyses a kernel that survives the cut.
+        if keep_syms:
+            prune.slice_dumps(dumps, keep_syms)
+            dumps.meta["kept_fragments"] = list(opts.keep)
+            dumps.meta["kept_kernels"] = sorted(keep_syms)
+
         # --- llvm-mca ---------------------------------------------------
         if opts.run_mca and dumps.stages.get("s"):
-            dumps.mca, raw = mca_mod.run_mca(dumps.stages["s"], flags.arch, kernel=kernel)
-            dumps.stages["mca"] = raw
-            if not dumps.mca.get("available"):
-                log.append(f"llvm-mca unavailable: {dumps.mca.get('reason')}")
+            # Run MCA for every kernel variant so the viewer can show
+            # per-instantiation analysis.  Each invocation extracts that
+            # kernel's mainloop and pipes it to llvm-mca independently.
+            all_syms = [k["name"] for k in (dumps.resources or {}).get("kernels", [])]
+            primary = (dumps.resources or {}).get("primary") or kernel
+            per_variant: dict[str, Any] = {}
+            mca_raw_parts: list[str] = []
+            for sym in (all_syms or [primary]):
+                parsed, raw = mca_mod.run_mca(dumps.stages["s"], flags.arch, kernel=sym)
+                per_variant[sym] = parsed
+                mca_raw_parts.append(f"; === {sym} ===\n{raw}")
+            base = per_variant.get(primary, per_variant.get(all_syms[0]) if all_syms else {})
+            dumps.mca = dict(base)  # shallow copy so per_variant doesn't create a cycle
+            dumps.mca["per_variant"] = per_variant
+            dumps.stages["mca"] = "\n".join(mca_raw_parts)
+            unavail = [s for s, m in per_variant.items() if not m.get("available")]
+            if unavail:
+                log.append(f"llvm-mca unavailable for {len(unavail)}/{len(per_variant)} kernels")
 
         dumps.compile_log = "\n".join(x for x in log if x is not None)
         return dumps

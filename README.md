@@ -360,6 +360,35 @@ function scope, which omits the `!DILocation` table, so IR-level source
 correlation inside the pass diff is unavailable. It makes dumps much larger.
 The Source and Correlate tabs work either way.
 
+### Annotating regions for MCA analysis
+
+By default, claudebolt auto-detects the mainloop by finding the largest
+back-edge loop in the assembly.  This is a heuristic and may not match the
+actual hot region.  For precise control, mark the region in your HIP source
+with the standard `llvm-mca` markers:
+
+```cpp
+asm volatile("# LLVM-MCA-BEGIN mainloop");
+for (int row = start_row; row < end_row; ++row) {
+    load_row(row);
+    __syncthreads();
+    compute_row(row);
+    scatter_results();
+    __syncthreads();
+}
+asm volatile("# LLVM-MCA-END mainloop");
+```
+
+These compile to assembly comments that survive all optimisation passes.
+When claudebolt finds `# LLVM-MCA-BEGIN` / `# LLVM-MCA-END` in the assembly,
+it uses exactly that region for `llvm-mca` analysis — no heuristic, no
+warning.  Without markers, the MCA tab shows a yellow banner noting the region
+was auto-selected.
+
+Multiple named regions are supported; the first one is used for MCA.  Nested
+markers work (they use a stack).  The markers have zero runtime cost — they
+emit only an assembly comment.
+
 ---
 
 ## Reading the viewer

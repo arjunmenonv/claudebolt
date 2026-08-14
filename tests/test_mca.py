@@ -41,6 +41,90 @@ def test_parse_mca_port_pressure(mca_out):
     assert [p["index"] for p in r["resources"]] == list(range(7))
 
 
+def test_parse_per_instruction_execution_units(mca_out):
+    """The port table the user asked for: each instruction mapped to HW units."""
+    r = mca.parse_mca_output(mca_out)
+    assert r["resource_names"] == [
+        "HWBranch", "HWExport", "HWLGKM", "HWRC", "HWSALU", "HWVALU", "HWVMEM"
+    ]
+    ins = r["instructions"]
+    assert len(ins) == 97  # one row per instruction in the report
+
+    first = ins[0]
+    assert first["text"] == "s_clause 0x2"
+    assert first["uops"] == 1 and first["latency"] == 2 and first["rthroughput"] == 1.0
+    # s_clause: pressure on HWRC[3] and HWSALU[4], nothing on the vector units
+    assert first["pressure"] == [None, None, None, 1.0, 1.0, None, None]
+
+    vmov = next(i for i in ins if i["text"].startswith("v_mov_b32"))
+    assert vmov["pressure"][5] == 1.0  # HWVALU
+
+    branch = next(i for i in ins if i["text"].startswith("s_cbranch"))
+    assert branch["pressure"][0] == 1.0  # HWBranch
+
+
+def test_per_instruction_absent_is_not_fatal():
+    """A report with a summary but no per-instruction tables still parses."""
+    txt = "Iterations:        100\nInstructions:      10\nTotal Cycles:      50\n"
+    r = mca.parse_mca_output(txt)
+    assert r["available"] is True
+    assert r["instructions"] == []
+
+
+def test_extract_mainloop_finds_the_backward_branch():
+    asm = (
+        "mykernel:\n"
+        "\ts_load_b32 s0, s[0:1], 0x0\n"
+        ".LBB0_1:\n"
+        "\tv_add_f32 v0, v0, v1\n"
+        "\tv_mul_f32 v2, v2, v3\n"
+        "\ts_add_i32 s2, s2, -1\n"
+        "\ts_cbranch_scc1 .LBB0_1\n"
+        "\ts_endpgm\n"
+        ".Lfunc_end0:\n"
+    )
+    body, info = mca.extract_mainloop(asm, "mykernel")
+    assert info["found"] is True
+    assert info["label"] == ".LBB0_1"
+    assert info["instructions"] == 4
+    lines = body.strip().split("\n")
+    assert lines[0].startswith("v_add_f32") and lines[-1].startswith("s_cbranch")
+    assert not any(":" in l for l in lines)  # labels stripped from the body
+
+
+def test_extract_mainloop_none_when_only_forward_branches():
+    asm = (
+        "myk:\n"
+        "\tv_add_f32 v0, v0, v1\n"
+        "\ts_cbranch_execz .LBB0_2\n"
+        "\tv_mul_f32 v1, v1, v2\n"
+        ".LBB0_2:\n"
+        "\ts_endpgm\n"
+        ".Lfunc_end0:\n"
+    )
+    body, info = mca.extract_mainloop(asm, "myk")
+    assert info["found"] is False
+    assert body == ""
+
+
+def test_extract_mainloop_picks_the_largest_loop():
+    asm = (
+        "k:\n"
+        ".SMALL:\n"
+        "\tv_add_f32 v0, v0, v1\n"
+        "\ts_cbranch_scc1 .SMALL\n"
+        ".BIG:\n"
+        "\tv_add_f32 v0, v0, v1\n"
+        "\tv_mul_f32 v1, v1, v2\n"
+        "\tv_fma_f32 v2, v0, v1, v2\n"
+        "\ts_cbranch_scc1 .BIG\n"
+        "\ts_endpgm\n"
+        ".Lfunc_end0:\n"
+    )
+    _, info = mca.extract_mainloop(asm, "k")
+    assert info["label"] == ".BIG" and info["instructions"] == 4
+
+
 def test_mca_model_unavailable_banner(mca_no_model):
     """§7.1: no scheduling model must yield a structured result, not a crash."""
     r = mca.parse_mca_output("", stderr=mca_no_model)
@@ -58,10 +142,11 @@ def test_unrecognized_cpu_is_flagged_as_approximate(mca_out):
     assert any("gfx9999" in w for w in r["warnings"])
 
 
-def test_dispatch_width_one_is_flagged_as_approximate(mca_out):
+def test_dispatch_width_one_is_normal_for_amdgpu(mca_out):
+    """AMDGPU wavefronts are single-issue; dispatch_width=1 is correct, not a placeholder."""
     r = mca.parse_mca_output(mca_out)
-    assert r["approximate"] is True
-    assert any("generic placeholder" in w for w in r["warnings"])
+    assert r["summary"]["dispatch_width"] == 1
+    assert not any("generic placeholder" in w for w in r["warnings"])
 
 
 def test_empty_output_is_unavailable_not_a_crash():
