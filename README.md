@@ -385,9 +385,10 @@ it uses exactly that region for `llvm-mca` analysis — no heuristic, no
 warning.  Without markers, the MCA tab shows a yellow banner noting the region
 was auto-selected.
 
-Multiple named regions are supported; the first one is used for MCA.  Nested
-markers work (they use a stack).  The markers have zero runtime cost — they
-emit only an assembly comment.
+Multiple named regions are supported: each is analysed independently and the
+MCA tab shows a **region selector** to switch between them (the first is shown
+by default).  Nested markers work (they use a stack).  The markers have zero
+runtime cost — they emit only an assembly comment.
 
 ---
 

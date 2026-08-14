@@ -182,6 +182,65 @@ def test_extract_kernel_body_on_junk():
     assert mca.extract_kernel_body("no labels here\n") == ""
 
 
+_MARKED_ASM = (
+    "k:\n"
+    "\t# LLVM-MCA-BEGIN loopA\n"
+    "\tv_add_f32 v0, v0, v1\n"
+    "\tv_mul_f32 v2, v2, v3\n"
+    "\t# LLVM-MCA-END\n"
+    "\ts_nop 0\n"
+    "\t# LLVM-MCA-BEGIN loopB\n"
+    "\tv_fma_f32 v4, v4, v5, v6\n"
+    "\t# LLVM-MCA-END\n"
+    ".Lfunc_end0:\n"
+)
+
+
+def test_extract_mca_markers_finds_every_region():
+    regions = mca.extract_mca_markers(_MARKED_ASM)
+    labels = [name for name, _body, _info in regions]
+    assert labels == ["loopA", "loopB"]
+    assert regions[0][2]["instructions"] == 2
+    assert regions[1][2]["instructions"] == 1
+    assert all(info["kind"] == "mca-marker" for _n, _b, info in regions)
+
+
+def test_detect_regions_returns_all_markers():
+    regions = mca._detect_regions(_MARKED_ASM, None)
+    assert [r["label"] for _body, r in regions] == ["loopA", "loopB"]
+
+
+def test_run_mca_attaches_every_marked_region(monkeypatch):
+    """run_mca analyses each marked region and lists them under `regions`."""
+    monkeypatch.setattr(mca, "find_tool", lambda *a, **k: "/bin/true")
+
+    def fake_run_one(tool, body, region, arch, triple, timeout):
+        return {"available": True, "summary": {"instructions": region["instructions"]},
+                "region": region}, f"raw for {region['label']}\n"
+
+    monkeypatch.setattr(mca, "_run_one_region", fake_run_one)
+    primary, raw = mca.run_mca(_MARKED_ASM, "gfx1201")
+    assert "regions" in primary and len(primary["regions"]) == 2
+    assert primary["region"]["label"] == "loopA"  # first is the top-level result
+    assert [r["region"]["label"] for r in primary["regions"]] == ["loopA", "loopB"]
+    assert "loopA" in raw and "loopB" in raw
+
+
+def test_run_mca_single_region_has_no_regions_list(monkeypatch):
+    """A lone auto-detected region stays backward compatible (no `regions`)."""
+    monkeypatch.setattr(mca, "find_tool", lambda *a, **k: "/bin/true")
+    monkeypatch.setattr(
+        mca, "_run_one_region",
+        lambda *a, **k: ({"available": True, "region": a[2]}, "raw\n"),
+    )
+    asm = (
+        "k:\n\ts_mov_b32 s0, 0\n.LBB0_1:\n\tv_add_f32 v0, v0, v1\n"
+        "\ts_cbranch_scc1 .LBB0_1\n.Lfunc_end0:\n"
+    )
+    primary, _ = mca.run_mca(asm, "gfx1201")
+    assert "regions" not in primary
+
+
 def test_run_mca_without_the_tool_is_graceful(kernel_asm, monkeypatch):
     monkeypatch.setattr(mca, "find_tool", lambda *a, **k: None)
     r, raw = mca.run_mca(kernel_asm, "gfx1201")

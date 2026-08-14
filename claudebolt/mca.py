@@ -472,45 +472,22 @@ def _parse_by_instruction(text: str, n_res: int) -> list[dict[str, Any]]:
 # --------------------------------------------------------------------------
 
 
-def run_mca(
-    asm_text: str,
+def _run_one_region(
+    tool: str,
+    body: str,
+    region: dict[str, Any],
     arch: str,
-    kernel: str | None = None,
-    triple: str = "amdgcn-amd-amdhsa",
-    tool: str | None = None,
-    timeout: int = 120,
+    triple: str,
+    timeout: int,
 ) -> tuple[dict[str, Any], str]:
-    """Run `llvm-mca` over `asm_text`; return ``(structured_result, raw_output)``."""
-    tool = tool or find_tool("llvm-mca")
-    if tool is None:
-        result = {
-            "available": False,
-            "reason": "llvm-mca not found on PATH or in the ROCm/LLVM tool directories",
-            "detail": "install llvm-<ver> or point CLAUDEBOLT_LLVM_MCA at the binary",
-        }
-        return result, result["reason"] + "\n"
-
-    # Priority: (1) LLVM-MCA-BEGIN/END markers in the source,
-    # (2) auto-detect mainloop by largest back-edge loop, (3) whole kernel.
-    markers = extract_mca_markers(asm_text, kernel=kernel)
-    if markers:
-        _, body, region = markers[0]
-    else:
-        body, region = extract_mainloop(asm_text, kernel)
-        if body.strip():
-            region["kind"] = "mainloop"
-            region["auto_detected"] = True
-        else:
-            body = extract_kernel_body(asm_text, kernel)
-            region = {"kind": "kernel", "found": False,
-                      "instructions": body.count("\n"), "auto_detected": True}
+    """Pipe one region's instruction stream through `llvm-mca`."""
     if not body.strip():
         result = {
             "available": False,
             "reason": "could not isolate a kernel instruction stream from the assembly",
+            "region": region,
         }
         return result, result["reason"] + "\n"
-
     try:
         proc = subprocess.run(
             [tool, f"-mtriple={triple}", f"-mcpu={arch}", "-"],
@@ -520,7 +497,7 @@ def run_mca(
             timeout=timeout,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        result = {"available": False, "reason": f"llvm-mca failed to run: {exc}"}
+        result = {"available": False, "reason": f"llvm-mca failed to run: {exc}", "region": region}
         return result, result["reason"] + "\n"
 
     parsed = parse_mca_output(proc.stdout, proc.stderr)
@@ -531,3 +508,71 @@ def run_mca(
     if proc.stderr.strip():
         raw = f"{raw}\n; --- llvm-mca stderr ---\n{proc.stderr}"
     return parsed, raw
+
+
+def _detect_regions(
+    asm_text: str, kernel: str | None
+) -> list[tuple[str, dict[str, Any]]]:
+    """The ``(body, region)`` pairs to analyse, in priority order.
+
+    (1) every ``# LLVM-MCA-BEGIN/END`` marked region in the source, else
+    (2) the auto-detected mainloop, else (3) the whole kernel body.  Markers
+    win because they are explicit; when present all of them are returned so the
+    viewer can offer each as a selectable region.
+    """
+    markers = extract_mca_markers(asm_text, kernel=kernel)
+    if markers:
+        return [(body, region) for _, body, region in markers]
+
+    body, region = extract_mainloop(asm_text, kernel)
+    if body.strip():
+        region["kind"] = "mainloop"
+        region["auto_detected"] = True
+        return [(body, region)]
+
+    body = extract_kernel_body(asm_text, kernel)
+    region = {"kind": "kernel", "found": False,
+              "instructions": body.count("\n"), "auto_detected": True}
+    return [(body, region)]
+
+
+def run_mca(
+    asm_text: str,
+    arch: str,
+    kernel: str | None = None,
+    triple: str = "amdgcn-amd-amdhsa",
+    tool: str | None = None,
+    timeout: int = 120,
+) -> tuple[dict[str, Any], str]:
+    """Run `llvm-mca` over `asm_text`; return ``(structured_result, raw_output)``.
+
+    When the source carries several ``# LLVM-MCA-BEGIN`` regions, each is
+    analysed independently; the first is returned at the top level (so existing
+    callers see one result) and the full list is attached under ``regions`` for
+    the viewer's region selector.
+    """
+    tool = tool or find_tool("llvm-mca")
+    if tool is None:
+        result = {
+            "available": False,
+            "reason": "llvm-mca not found on PATH or in the ROCm/LLVM tool directories",
+            "detail": "install llvm-<ver> or point CLAUDEBOLT_LLVM_MCA at the binary",
+        }
+        return result, result["reason"] + "\n"
+
+    regions = _detect_regions(asm_text, kernel)
+    parsed_regions: list[dict[str, Any]] = []
+    raw_parts: list[str] = []
+    for body, region in regions:
+        parsed, raw = _run_one_region(tool, body, region, arch, triple, timeout)
+        parsed_regions.append(parsed)
+        label = region.get("label") or region.get("kind") or "region"
+        raw_parts.append(f"; === region: {label} ===\n{raw}")
+
+    # First region is the top-level result (backward compatible); the whole set
+    # rides along under `regions` for the viewer.  Shallow-copy so the object in
+    # `regions` is not the same one that carries the list (avoids a JSON cycle).
+    primary = dict(parsed_regions[0])
+    if len(parsed_regions) > 1:
+        primary["regions"] = parsed_regions
+    return primary, "\n".join(raw_parts)

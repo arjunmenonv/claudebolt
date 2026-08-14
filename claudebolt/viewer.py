@@ -1169,7 +1169,8 @@ function updateCorrHeads(hit){
   head("corrSHead", "GCN assembly", hit ? hit.s.length : 0, hit ? hit.s_total : 0);
 }
 
-let mcaVariant = "";  // mangled symbol; empty = primary
+let mcaVariant = "";    // mangled symbol; empty = primary
+let mcaRegionSel = "";  // marked-region label within a variant; empty = first
 
 function renderMca(){
   const m = M.mca;
@@ -1193,11 +1194,28 @@ function renderMca(){
   }
 
   // resolve which variant's data to show
-  let cur = mcaVariant ? pv[mcaVariant] : null;
-  if (!cur) cur = pv[Object.keys(pv)[0]] || m;  // fallback to primary
+  let variantData = mcaVariant ? pv[mcaVariant] : null;
+  if (!variantData) variantData = pv[Object.keys(pv)[0]] || m;  // fallback to primary
+
+  // a variant may carry several # LLVM-MCA-BEGIN regions; pick one to display
+  const regions = variantData.regions || null;
+  let cur = variantData, regPicker = "";
+  if (regions && regions.length > 1){
+    const labelOf = (r,i) => (r.region && (r.region.label || r.region.kind)) || `region ${i+1}`;
+    let idx = regions.findIndex((r,i) => labelOf(r,i) === mcaRegionSel);
+    if (idx < 0) idx = 0;
+    cur = regions[idx];
+    const opts = regions.map((r,i) =>
+      `<option value="${esc(labelOf(r,i))}"${i===idx?" selected":""}>${esc(labelOf(r,i))}` +
+      `${r.region && r.region.instructions!=null ? ` (${r.region.instructions} instr)` : ""}</option>`);
+    regPicker = `<div class="variant-bar"><label>region</label>` +
+      `<select id="mcaRegionSel">${opts.join("")}</select>` +
+      `<span class="muted">marked # LLVM-MCA-BEGIN regions in this kernel</span></div>`;
+  }
+  const head = picker + regPicker;
 
   if (!cur.available){
-    el.innerHTML = picker +
+    el.innerHTML = head +
       `<div class="warnbar">MCA model unavailable — ${esc(cur.reason||'')}</div>` +
       `<pre class="ln">${esc(cur.detail||'')}</pre>`;
     bindMcaPicker();
@@ -1206,7 +1224,7 @@ function renderMca(){
   const s = cur.summary || {};
   const rows = Object.entries(s).map(([k,v]) =>
     `<tr><td class="l">${esc(k)}</td><td>${esc(String(v))}</td></tr>`).join("");
-  el.innerHTML = picker +
+  el.innerHTML = head +
     mcaRegion(cur.region) +
     (cur.warnings||[]).map(w=>`<div class="warnbar">${esc(w)}</div>`).join("") +
     `<div class="section-title">Summary</div><table class="res">${rows}</table>` +
@@ -1216,7 +1234,9 @@ function renderMca(){
 
 function bindMcaPicker(){
   const sel = $("mcaVariantSel");
-  if (sel) sel.onchange = () => { mcaVariant = sel.value; renderMca(); };
+  if (sel) sel.onchange = () => { mcaVariant = sel.value; mcaRegionSel = ""; renderMca(); };
+  const rsel = $("mcaRegionSel");
+  if (rsel) rsel.onchange = () => { mcaRegionSel = rsel.value; renderMca(); };
 }
 
 // Describe which slice of code these numbers are for: the whole point of the
