@@ -192,6 +192,54 @@ def test_build_correlation_links_all_three_levels(ir, asm):
     assert any("v_add_f32" in text or "add" in text for _, text in hit["s"])
 
 
+def test_build_correlation_attributes_inlined_code_to_the_call_site(ir):
+    """Code inlined from a header is attributed to the caller line too.
+
+    Otherwise clicking a `foo(...)` call in the source is a dead end: at -O3 the
+    callee is inlined and every instruction is stamped with the callee's own
+    (header) line, so the caller line would map to nothing.
+    """
+    corr = D.build_correlation(ir_text=ir)
+    header_hits = {
+        tuple(pair)
+        for key, h in corr["map"].items()
+        if key.startswith(HEADER_NAME)
+        for pair in map(tuple, h["ll"])
+    }
+    source_hits = {
+        tuple(pair)
+        for key, h in corr["map"].items()
+        if key.startswith(SOURCE_NAME)
+        for pair in map(tuple, h["ll"])
+    }
+    assert header_hits, "fixture should inline header code"
+    assert header_hits & source_hits, "inlined IR should also appear under the caller line"
+
+
+def test_build_correlation_attributes_inlined_asm_to_the_call_site(ir, asm):
+    """The GCN pane must not be a dead end at a call site.
+
+    `.loc` on inlined machine code names only the callee (header) line, so
+    without the IR `inlinedAt` bridge the caller line maps to no assembly and
+    the Correlate view shows "no instructions here".
+    """
+    corr = D.build_correlation(ir_text=ir, asm_text=asm)
+    header_s = {
+        tuple(pair)
+        for key, h in corr["map"].items()
+        if key.startswith(HEADER_NAME)
+        for pair in map(tuple, h["s"])
+    }
+    source_s = {
+        tuple(pair)
+        for key, h in corr["map"].items()
+        if key.startswith(SOURCE_NAME)
+        for pair in map(tuple, h["s"])
+    }
+    assert header_s, "fixture should inline header code into assembly"
+    assert header_s & source_s, "inlined assembly should also appear under the caller line"
+
+
 def test_build_correlation_records_line_numbers(ir, asm):
     """The numbers must index back into stage_final.ll / stage_final.s."""
     corr = D.build_correlation(ir_text=ir, asm_text=asm)

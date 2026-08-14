@@ -25,8 +25,9 @@ from pathlib import Path
 from typing import Any
 
 #: `!123 = !DILocation(line: 88, column: 7, scope: !456, inlinedAt: !789)`
+#: `inlinedAt` always points at a `distinct !DILocation`, so accept both spellings
 _DILOCATION_RE = re.compile(
-    r"^!(?P<id>\d+) = !DILocation\("
+    r"^!(?P<id>\d+) = (?:distinct )?!DILocation\("
     r"line:\s*(?P<line>\d+)"
     r"(?:,\s*column:\s*(?P<col>\d+))?"
     r"(?:,\s*scope:\s*!(?P<scope>\d+))?"
@@ -299,16 +300,49 @@ def build_correlation(
     def bucket(key: str) -> dict[str, Any]:
         return out.setdefault(key, {"ll": [], "s": [], "ll_total": 0, "s_total": 0})
 
+    # Bridge for the assembly side: with -gline-tables-only a `.loc` on inlined
+    # code names only the *callee* (innermost) line, so the call site would map
+    # to no machine code.  The IR still carries the full `inlinedAt` chain, so
+    # here we learn, per callee "file:line", which caller "file:line"s it was
+    # inlined into, and later fan each instruction out to those call sites too.
+    inline_parents: dict[str, set[str]] = {}
+
     if ir_text:
-        for n, (line, loc) in enumerate(
-            zip(ir_text.split("\n"), annotate_ir_lines(ir_text)), start=1
-        ):
-            if not loc or not loc["file"]:
+        locs = parse_ir_locations(ir_text)
+        for loc in locs.values():
+            if loc["inlined_at"] is None or not loc["file"]:
                 continue
-            b = bucket(f"{canon(loc['file'])}:{loc['line']}")
-            b["ll_total"] += 1
-            if len(b["ll"]) < cap:
-                b["ll"].append([n, line.strip()])
+            child = f"{canon(loc['file'])}:{loc['line']}"
+            lid = loc["inlined_at"]
+            seen: set[int] = set()
+            while lid is not None and lid not in seen and lid in locs:
+                seen.add(lid)
+                anc = locs[lid]
+                if anc["file"]:
+                    inline_parents.setdefault(child, set()).add(
+                        f"{canon(anc['file'])}:{anc['line']}"
+                    )
+                lid = anc.get("inlined_at")
+        for n, line in enumerate(ir_text.split("\n"), start=1):
+            m = _DBG_REF_RE.search(line)
+            if not m:
+                continue
+            # Attribute the instruction to its own source line *and* to every
+            # call site it was inlined through (the `inlinedAt` chain).  Without
+            # this a call site shows nothing: at -O3 the callee is inlined and
+            # all of its code is stamped with the callee's innermost line, so
+            # clicking the `foo(...)` line in the caller would find no IR.
+            lid: int | None = int(m.group("id"))
+            seen: set[int] = set()
+            while lid is not None and lid not in seen and lid in locs:
+                seen.add(lid)
+                loc = locs[lid]
+                if loc["file"]:
+                    b = bucket(f"{canon(loc['file'])}:{loc['line']}")
+                    b["ll_total"] += 1
+                    if len(b["ll"]) < cap:
+                        b["ll"].append([n, line.strip()])
+                lid = loc.get("inlined_at")
 
     if asm_text:
         for n, (line, key) in enumerate(
@@ -317,10 +351,14 @@ def build_correlation(
             if not key:
                 continue
             path, _, ln = key.rpartition(":")
-            b = bucket(f"{canon(path)}:{ln}")
-            b["s_total"] += 1
-            if len(b["s"]) < cap:
-                b["s"].append([n, line.strip()])
+            callee = f"{canon(path)}:{ln}"
+            # the instruction's own (innermost) line, plus every call site it
+            # was inlined into so a `foo(...)` line shows the code foo became
+            for tkey in (callee, *inline_parents.get(callee, ())):
+                b = bucket(tkey)
+                b["s_total"] += 1
+                if len(b["s"]) < cap:
+                    b["s"].append([n, line.strip()])
 
     return {"cap": cap, "map": out}
 

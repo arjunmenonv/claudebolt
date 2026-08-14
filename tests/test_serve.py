@@ -67,6 +67,61 @@ def test_missing_file_404(server):
     assert "no-store" in headers["Cache-Control"]
 
 
+def test_heal_latest_repoints_a_dangling_symlink(tmp_path):
+    """A deleted run must not leave `latest` broken until the next collect."""
+    root = tmp_path / "artifacts"
+    run = root / "kernel_20260102_000000"
+    run.mkdir(parents=True)
+    os.symlink("gone", root / "latest")  # dangling
+
+    healed = serve.heal_latest(root)
+    assert healed == run
+    assert (root / "latest").resolve() == run
+    assert os.readlink(root / "latest") == run.name  # relative, so the server follows it
+
+
+def test_heal_latest_creates_a_missing_symlink(tmp_path):
+    root = tmp_path / "artifacts"
+    run = root / "kernel_20260103_000000"
+    run.mkdir(parents=True)
+    assert serve.heal_latest(root) == run
+    assert (root / "latest").resolve() == run
+
+
+def test_heal_latest_picks_the_newest_run(tmp_path):
+    root = tmp_path / "artifacts"
+    old = root / "kernel_a"
+    new = root / "kernel_b"
+    old.mkdir(parents=True)
+    new.mkdir()
+    os.utime(old, (1, 1))
+    os.utime(new, (2, 2))
+    os.symlink("gone", root / "latest")
+    assert serve.heal_latest(root) == new
+
+
+def test_heal_latest_leaves_a_valid_link_alone(tmp_path):
+    root = tmp_path / "artifacts"
+    run = root / "kernel_x"
+    run.mkdir(parents=True)
+    os.symlink(run.name, root / "latest")
+    assert serve.heal_latest(root) == run.resolve()
+
+
+def test_heal_latest_no_runs_returns_none(tmp_path):
+    root = tmp_path / "artifacts"
+    root.mkdir()
+    assert serve.heal_latest(root) is None
+    assert not (root / "latest").exists()
+
+
+def test_heal_latest_leaves_a_real_directory_alone(tmp_path):
+    root = tmp_path / "artifacts"
+    (root / "latest").mkdir(parents=True)
+    assert serve.heal_latest(root) is None
+    assert (root / "latest").is_dir() and not (root / "latest").is_symlink()
+
+
 def test_make_server_creates_the_root(tmp_path):
     root = tmp_path / "does_not_exist_yet"
     srv = serve.make_server(root, port=0, quiet=True)

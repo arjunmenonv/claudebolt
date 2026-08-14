@@ -224,6 +224,19 @@ def build_model(run_dir: Path, embed_budget: int = DEFAULT_EMBED_BUDGET) -> dict
     if p.is_file():
         log = p.read_text(errors="replace")
 
+    # Selectable kernel variants for the Stages tab's function filter: one per
+    # template instantiation, carrying the mangled symbol used to slice the IR /
+    # assembly / disassembly and the demangled spelling shown to the user.
+    variants = [
+        {
+            "sym": k["name"],
+            "label": k.get("short") or k.get("demangled") or k["name"],
+            "demangled": k.get("demangled") or k["name"],
+        }
+        for k in (resources.get("kernels") or [])
+        if k.get("name")
+    ]
+
     sources = read_sources(run_dir, lazy=lazy)
 
     # The correlation index carries snippets for every attributed source line,
@@ -256,6 +269,7 @@ def build_model(run_dir: Path, embed_budget: int = DEFAULT_EMBED_BUDGET) -> dict
         "lazy": lazy,
         "artifact_bytes": total,
         "stages": stages,
+        "variants": variants,
         "resources": resources,
         "mca": mca,
         "sources": sources,
@@ -377,9 +391,62 @@ padding-right:10px;font-variant-numeric:tabular-nums;user-select:none}
 .corrrow.has{background:rgba(250,179,135,.05)}
 .corrrow:hover{background:var(--hover)}
 .corrrow.sel{background:var(--hover);box-shadow:inset 2px 0 0 var(--blue)}
+/* Correlate IR/GCN panes: matched lines highlighted in place */
+.tripane .hitline{background:rgba(137,180,250,.16);box-shadow:inset 2px 0 0 var(--blue)}
+.tripane .corrsep{display:block;color:var(--muted);text-align:center;opacity:.5;
+user-select:none;padding:2px 0}
+.corr-nav{display:flex;align-items:center;gap:4px;padding:3px 8px;background:var(--bg2);
+border-bottom:1px solid var(--border);font-size:10px}
+.corr-nav button{background:transparent;border:1px solid var(--border);color:var(--fg2);
+border-radius:3px;padding:1px 8px;cursor:pointer;font:inherit;font-size:10px}
+.corr-nav button:hover{background:var(--hover)}
+.corr-nav .pos{color:var(--muted);min-width:60px;text-align:center}
 /* a templated instantiation is 200+ chars; keep it on one line, full text on hover */
 .kname{display:inline-block;max-width:62ch;overflow:hidden;text-overflow:ellipsis;
 white-space:nowrap;vertical-align:bottom;direction:rtl;text-align:left}
+/* Stages tab: pick a single template instantiation to slice the IR/asm down to */
+.variant-bar{display:flex;align-items:center;gap:8px;padding:7px 16px;background:var(--bg2);
+border-bottom:1px solid var(--border);font-size:11px}
+.variant-bar label{color:var(--muted)}
+.variant-bar select{max-width:70ch;background:var(--bg);color:var(--fg);border:1px solid var(--border);
+border-radius:4px;padding:4px 8px;font:inherit;font-size:11px}
+/* MCA per-instruction execution-unit map: an instruction per row, a hardware
+   unit per column, pressure shown as a heat cell — the GPU analogue of a CPU
+   port-pressure table */
+.mca-wrap{overflow:auto;max-height:70vh;border:1px solid var(--border);border-radius:6px}
+table.mca{border-collapse:collapse;font-size:11px;width:100%}
+table.mca th,table.mca td{padding:2px 8px;white-space:nowrap;text-align:right;
+font-variant-numeric:tabular-nums}
+table.mca thead th{position:sticky;top:0;background:var(--bg2);border-bottom:1px solid var(--border);
+color:var(--blue);z-index:1}
+table.mca td.ins{text-align:left;color:var(--fg);max-width:52ch;overflow:hidden;text-overflow:ellipsis}
+table.mca td.n{color:var(--muted)}
+table.mca tbody tr:hover td{background:var(--hover)}
+table.mca .port{color:var(--muted)}
+table.mca th.port{writing-mode:vertical-rl;transform:rotate(180deg);height:70px;
+padding:6px 2px;text-align:left}
+.mca-region{padding:7px 16px;background:var(--bg2);border-bottom:1px solid var(--border);
+font-size:11px;color:var(--fg)}
+.mca-region .muted{color:var(--muted)}
+.info-i{cursor:help;color:var(--blue);font-style:normal;margin-left:3px}
+/* ---- resize handles ---- */
+.resize-h{width:5px;cursor:col-resize;background:var(--border);flex:0 0 5px;z-index:10;
+transition:background .15s}.resize-h:hover,.resize-h.active{background:var(--blue)}
+.sidebar{min-width:180px;max-width:60vw}
+.tri{grid-template-columns:var(--tri-c1,1fr) var(--tri-c2,1fr) var(--tri-c3,1fr)}
+/* ---- per-pane search overlay ---- */
+.pane-search{position:sticky;top:0;z-index:20;display:none;padding:4px 8px;
+background:var(--bg2);border-bottom:1px solid var(--border);gap:6px;align-items:center}
+.pane-search.open{display:flex}
+.pane-search input{flex:1;padding:4px 8px;background:var(--bg);color:var(--fg);
+border:1px solid var(--border);border-radius:4px;font:inherit;font-size:11px}
+.pane-search .count{color:var(--muted);font-size:10px;white-space:nowrap}
+.pane-search button{background:transparent;border:1px solid var(--border);color:var(--fg2);
+border-radius:3px;padding:2px 7px;cursor:pointer;font:inherit;font-size:10px}
+.pane-search button:hover{background:var(--hover)}
+.search-hl{background:rgba(249,226,175,.35);border-radius:2px}
+.search-hl.cur{background:rgba(249,226,175,.65);outline:1px solid var(--yellow)}
+::highlight(pane-find){background:rgba(249,226,175,.35);color:inherit}
 """
 
 _JS = r"""
@@ -698,20 +765,82 @@ async function stageBody(s){
   return text;
 }
 
+// Slice a whole-module stage artifact down to a single kernel instantiation.
+// The variants come from resources.json, so `sym` is the exact mangled symbol
+// the IR (`define ... @sym(`), assembly (`sym:` .. `.Lfunc_endN:`) and
+// disassembly (`<addr> <sym>:` section) all use.
+const VARIANT_FILTERABLE = new Set(["ll", "s", "disasm"]);
+function filterVariant(text, ext, sym){
+  if (!sym || !VARIANT_FILTERABLE.has(ext)) return text;
+  const lines = text.split("\n");
+  if (ext === "ll"){
+    const out = [];
+    for (const l of lines){  // keep the module header for context
+      if (l.startsWith(";") || l.startsWith("source_filename") ||
+          l.startsWith("target datalayout") || l.startsWith("target triple")) out.push(l);
+      else if (l.trim() === "") continue;
+      else break;
+    }
+    if (out.length) out.push("");
+    const hit = l => l.startsWith("define") &&
+      (l.includes("@" + sym + "(") || l.includes('@"' + sym + '"('));
+    const braces = l => (l.split("{").length - 1) - (l.split("}").length - 1);
+    let cap = false, depth = 0;
+    for (const l of lines){
+      if (!cap){ if (hit(l)){ cap = true; depth = braces(l); out.push(l); if (depth <= 0) cap = false; } continue; }
+      out.push(l); depth += braces(l); if (depth <= 0) cap = false;
+    }
+    return out.length ? out.join("\n") : text;
+  }
+  if (ext === "s"){
+    const out = []; let cap = false;
+    for (const l of lines){
+      if (!cap){ if (l.startsWith(sym + ":")){ cap = true; out.push(l); } continue; }
+      out.push(l);
+      if (/^\.Lfunc_end\d+:/.test(l)) break;
+    }
+    return out.length ? out.join("\n") : text;
+  }
+  // disasm: llvm-objdump prints `<addr> <sym>:` then the section until the next one
+  const out = []; let cap = false; const hdr = /^[0-9a-fA-F]+ <(.+)>:$/;
+  for (const l of lines){
+    const m = l.match(hdr);
+    if (m){ cap = (m[1] === sym); if (cap) out.push(l); continue; }
+    if (cap) out.push(l);
+  }
+  return out.length ? out.join("\n") : text;
+}
+
+let stageVariant = "";  // mangled symbol, or "" for the whole module
 function renderStages(){
   if (!M.stages.length){ $("stages").innerHTML = '<div class="empty">no stage artifacts</div>'; return; }
   let cur = 0;
+  const variants = M.variants || [];
   const tabs = () => `<div class="tabs">${M.stages.map((s,i)=>
     `<div class="tab ${i===cur?'on':''}" data-i="${i}">${esc(s.label)}</div>`).join("")}</div>`;
-  const bind = () => $("stages").querySelectorAll(".tab").forEach(t =>
-    t.onclick = () => { cur = +t.dataset.i; draw(); });
+  const picker = () => {
+    if (variants.length < 2 || !VARIANT_FILTERABLE.has(M.stages[cur].ext)) return "";
+    const opts = [`<option value="">All variants (${variants.length})</option>`]
+      .concat(variants.map(v =>
+        `<option value="${esc(v.sym)}" title="${esc(v.demangled)}" ` +
+        `${v.sym===stageVariant?"selected":""}>${esc(v.label)}</option>`));
+    return `<div class="variant-bar"><label>function</label>` +
+           `<select id="variantSel">${opts.join("")}</select></div>`;
+  };
+  const bind = () => {
+    $("stages").querySelectorAll(".tab").forEach(t =>
+      t.onclick = () => { cur = +t.dataset.i; draw(); });
+    const sv = $("variantSel");
+    if (sv) sv.onchange = () => { stageVariant = sv.value; draw(); };
+  };
   const draw = async () => {
-    $("stages").innerHTML = tabs() + '<div class="empty">loading…</div>';
+    $("stages").innerHTML = tabs() + picker() + '<div class="empty">loading…</div>';
     bind();
     const want = cur;
     const s = M.stages[cur];
-    const text = await stageBody(s);
+    let text = await stageBody(s);
     if (want !== cur) return;
+    text = filterVariant(text, s.ext, stageVariant);
     const all = text.split("\n");
     const shown = all.slice(0, MAX_RENDER_LINES);
     const note = all.length > shown.length
@@ -719,7 +848,7 @@ function renderStages(){
         `${all.length.toLocaleString()} lines — ` +
         `<a href="${encodeURIComponent(s.file)}">open ${esc(s.file)}</a> for the rest</div>`
       : "";
-    $("stages").innerHTML = tabs() + note + `<pre>${shown.map((l,n)=>
+    $("stages").innerHTML = tabs() + picker() + note + `<pre>${shown.map((l,n)=>
       `<span class="ln"><span class="g">${n+1}</span>${esc(l)}</span>`).join("")}</pre>`;
     bind();
   };
@@ -811,11 +940,48 @@ function renderSource(){
 }
 
 // ------------------------------------------------------- correlate tab
-// Nsight Compute's source/SASS view with an extra column: pick a line of the
-// kernel and see the LLVM IR and the GCN instructions it turned into.  The
-// mapping is precomputed into correlation.json because the artifacts behind it
-// are ~28 MB of IR and ~36 MB of assembly.
+// Nsight Compute's source/SASS view: pick a line of the kernel and see the
+// LLVM IR and GCN instructions it became.  correlation.json records which
+// *final* .ll / .s line numbers a source line maps to (precomputed because the
+// artifacts are tens of MB); the pane then shows those lines highlighted inside
+// a few lines of real context pulled from stage_final.{ll,s}, so the scheduler
+// interleaving and register allocation around them stay visible.
 let corrCur = null, corrFile = null, corrData = null, corrPending = null;
+let corrVariant = "";        // mangled symbol to restrict the IR/GCN panes to, or ""
+const corrStageLines = {};   // ext -> string[] of the whole stage artifact
+const corrRangeCache = {};   // "ext\0sym" -> [[start,end],...] line ranges of that symbol
+const CORR_CTX = 4;          // lines of context shown on each side of a match
+
+// Line ranges (1-based, inclusive) that a single kernel instantiation occupies
+// in the whole .ll / .s, so a source line's matches can be filtered down to the
+// picked variant.  Mirrors filterVariant's boundary logic.
+function symbolRanges(all, ext, sym){
+  const ck = ext + "\u0000" + sym;
+  if (corrRangeCache[ck]) return corrRangeCache[ck];
+  const ranges = [];
+  if (ext === "ll"){
+    const hit = l => l.startsWith("define") &&
+      (l.includes("@" + sym + "(") || l.includes('@"' + sym + '"('));
+    const braces = l => (l.split("{").length - 1) - (l.split("}").length - 1);
+    let depth = 0, start = -1;
+    for (let i = 0; i < all.length; i++){
+      const l = all[i];
+      if (start < 0){
+        if (hit(l)){ start = i + 1; depth = braces(l); if (depth <= 0){ ranges.push([start, i + 1]); start = -1; } }
+      } else { depth += braces(l); if (depth <= 0){ ranges.push([start, i + 1]); start = -1; } }
+    }
+  } else if (ext === "s"){
+    let start = -1;
+    for (let i = 0; i < all.length; i++){
+      const l = all[i];
+      if (start < 0){ if (l.startsWith(sym + ":")) start = i + 1; }
+      else if (/^\.Lfunc_end\d+:/.test(l)){ ranges.push([start, i + 1]); start = -1; }
+    }
+    if (start >= 0) ranges.push([start, all.length]);
+  }
+  return (corrRangeCache[ck] = ranges);
+}
+const inRanges = (n, ranges) => ranges.some(([a, b]) => n >= a && n <= b);
 
 function loadCorrelation(){
   if (corrData) return Promise.resolve(corrData);
@@ -825,6 +991,15 @@ function loadCorrelation(){
     corrPending = fetch(M.correlation_url).then(r => r.ok ? r.json() : null)
                                           .then(d => (corrData = d));
   return corrPending;
+}
+
+// The whole .ll / .s, split into lines and cached, so a window can be cut
+// around any matched line number.  Reuses the Stages tab's fetch + cache.
+function stageLinesByExt(ext){
+  if (corrStageLines[ext]) return Promise.resolve(corrStageLines[ext]);
+  const s = (M.stages || []).find(x => x.ext === ext);
+  if (!s) return Promise.resolve(null);
+  return Promise.resolve(stageBody(s)).then(t => (corrStageLines[ext] = t.split("\n")));
 }
 
 function renderCorrelate(){
@@ -843,21 +1018,41 @@ function renderCorrelate(){
     `<div class="tab ${f2.path===corrFile?'on':''}" data-p="${esc(f2.path)}" ` +
     `title="${esc(f2.path)}">${esc(f2.name)}</div>`).join("")}</div>`;
 
-  const shell = body =>
-    `${tabs}<div class="tri">` +
-    `<div class="tripane"><h3>Source &mdash; ${esc(f.name)}</h3>` +
-      `<pre id="corrSrc">${body.src}</pre></div>` +
-    `<div class="tripane"><h3 id="corrLlHead">LLVM IR</h3>` +
-      `<pre id="corrLl">${body.ll}</pre></div>` +
-    `<div class="tripane"><h3 id="corrSHead">GCN assembly</h3>` +
-      `<pre id="corrS">${body.s}</pre></div></div>`;
+  const variants = M.variants || [];
+  const picker = () => {
+    if (variants.length < 2) return "";
+    const opts = [`<option value="">All variants (${variants.length})</option>`]
+      .concat(variants.map(v =>
+        `<option value="${esc(v.sym)}" title="${esc(v.demangled)}" ` +
+        `${v.sym===corrVariant?"selected":""}>${esc(v.label)}</option>`));
+    return `<div class="variant-bar"><label>kernel</label>` +
+           `<select id="corrVariantSel">${opts.join("")}</select>` +
+           `<span class="muted">restricts the IR / GCN panes to one instantiation</span></div>`;
+  };
 
-  const bindTabs = () => el.querySelectorAll(".tab").forEach(t =>
-    t.onclick = () => { corrFile = t.dataset.p; corrCur = null; renderCorrelate(); });
+  const shell = srcBody =>
+    `${tabs}${picker()}<div class="tri">` +
+    `<div class="tripane"><h3>Source &mdash; ${esc(f.name)}</h3>` +
+      `<pre id="corrSrc">${srcBody}</pre></div>` +
+    `<div class="tripane"><h3 id="corrLlHead">LLVM IR</h3>` +
+      `<div class="corr-nav"><button onclick="corrNavStep('corrLl',-1)">Prev</button>` +
+      `<span class="pos"></span><button onclick="corrNavStep('corrLl',1)">Next</button></div>` +
+      `<pre id="corrLl"></pre></div>` +
+    `<div class="tripane"><h3 id="corrSHead">GCN assembly</h3>` +
+      `<div class="corr-nav"><button onclick="corrNavStep('corrS',-1)">Prev</button>` +
+      `<span class="pos"></span><button onclick="corrNavStep('corrS',1)">Next</button></div>` +
+      `<pre id="corrS"></pre></div></div>`;
+
+  const bindTabs = () => {
+    el.querySelectorAll(".tab").forEach(t =>
+      t.onclick = () => { corrFile = t.dataset.p; corrCur = null; renderCorrelate(); });
+    const sv = $("corrVariantSel");
+    if (sv) sv.onchange = () => { corrVariant = sv.value; showCorrPanes(); };
+  };
 
   const lines = sourceLines(f.path);
   if (!lines || !corrData){
-    el.innerHTML = shell({src:'loading…', ll:'', s:''});
+    el.innerHTML = shell('loading…');
     bindTabs();
     Promise.all([ensureSource(f), loadCorrelation()])
            .then(() => { if (f.path === corrFile) renderCorrelate(); });
@@ -874,56 +1069,223 @@ function renderCorrelate(){
            `<span class="cnt">${c||''}</span>${esc(txt)}</span>`;
   }).join("");
 
-  el.innerHTML = shell({src, ll: corrPaneHTML("ll"), s: corrPaneHTML("s")});
+  el.innerHTML = shell(src);
   bindTabs();
+  // Update only the IR/GCN panes on click, never the source pane, so its scroll
+  // position is kept (a full re-render used to snap it back to the top).
   el.querySelectorAll(".corrrow").forEach(r => r.onclick = () => {
-    corrCur = corrCur === r.dataset.key ? null : r.dataset.key;
-    renderCorrelate();
+    const key = r.dataset.key;
+    corrCur = (corrCur === key) ? null : key;
+    $("corrSrc").querySelectorAll(".corrrow.sel").forEach(x => x.classList.remove("sel"));
+    if (corrCur) r.classList.add("sel");
+    showCorrPanes();
   });
-  updateCorrHeads();
+  showCorrPanes();
 }
 
-function corrPaneHTML(which){
-  if (!corrCur) return '<span class="ln muted">select a source line</span>';
-  const hit = (corrData.map || {})[corrCur];
-  if (!hit || !hit[which].length)
-    return `<span class="ln muted">nothing generated at this level</span>`;
-  return hit[which].map(([n, text]) =>
-    `<span class="ln"><span class="g">${n}</span>${esc(text)}</span>`).join("");
-}
+const CORR_NONE = '<span class="ln muted">select a source line</span>';
+const CORR_GAP =
+  '<span class="ln muted">no instructions here — this line was optimised away, ' +
+  'folded into another, or inlined so its code is attributed to the callee</span>';
+const CORR_VARIANT_GAP =
+  '<span class="ln muted">no instructions for the selected kernel here — this line ' +
+  'maps into other instantiations; pick "All variants" to see them</span>';
 
-function updateCorrHeads(){
+function showCorrPanes(){
   const hit = corrCur ? (corrData.map || {})[corrCur] : null;
+  updateCorrHeads(hit);
+  fillCorrPane("corrLl", "ll", hit);
+  fillCorrPane("corrS", "s", hit);
+}
+
+// per-pane navigation state for prev/next on highlighted matches
+const _corrNav = {};
+
+function fillCorrPane(id, ext, hit){
+  const el = $(id);
+  if (!el) return;
+  if (!corrCur){ el.innerHTML = CORR_NONE; _corrNav[id] = null; return; }
+  const nums = hit ? (hit[ext] || []).map(x => x[0]) : [];
+  if (!nums.length){ el.innerHTML = CORR_GAP; _corrNav[id] = null; return; }
+  stageLinesByExt(ext).then(all => {
+    if ($(id) !== el) return;
+    let use = nums;
+    if (all && corrVariant && VARIANT_FILTERABLE.has(ext)){
+      const rg = symbolRanges(all, ext, corrVariant);
+      use = nums.filter(n => inRanges(n, rg));
+      if (!use.length){ el.innerHTML = CORR_VARIANT_GAP; _corrNav[id] = null; return; }
+    }
+    if (!all){
+      el.innerHTML = hit[ext].map(([n, text]) =>
+          `<span class="ln hitline"><span class="g">${n}</span>${esc(text)}</span>`).join("");
+      return;
+    }
+    // render the full assembly within the variant range, highlighting matches
+    const hits = new Set(use);
+    const sorted = [...hits].sort((a,b) => a - b);
+    let rangeStart = 1, rangeEnd = all.length;
+    if (corrVariant && VARIANT_FILTERABLE.has(ext)){
+      const rg = symbolRanges(all, ext, corrVariant);
+      if (rg.length){ rangeStart = rg[0][0]; rangeEnd = rg[rg.length-1][1]; }
+    }
+    let rows = "";
+    for (let n = rangeStart; n <= rangeEnd; n++)
+      rows += `<span class="ln${hits.has(n)?' hitline':''}" data-n="${n}">`  +
+              `<span class="g">${n}</span>${esc(all[n-1] ?? "")}</span>`;
+    el.innerHTML = rows;
+    // set up prev/next navigation
+    _corrNav[id] = {sorted, cur: -1, el};
+    if (sorted.length) corrNavJump(id, 0);
+  });
+}
+
+function corrNavJump(id, idx){
+  const nav = _corrNav[id];
+  if (!nav || !nav.sorted.length) return;
+  nav.cur = Math.max(0, Math.min(idx, nav.sorted.length - 1));
+  const n = nav.sorted[nav.cur];
+  const row = nav.el.querySelector(`[data-n="${n}"]`);
+  if (row) row.scrollIntoView({block:"center", behavior:"smooth"});
+  // update the nav bar counter in the pane header
+  const counter = nav.el.closest(".tripane")?.querySelector(".corr-nav .pos");
+  if (counter) counter.textContent = `${nav.cur+1} / ${nav.sorted.length}`;
+}
+
+function corrNavStep(id, dir){
+  const nav = _corrNav[id];
+  if (!nav) return;
+  corrNavJump(id, nav.cur + dir);
+}
+
+function updateCorrHeads(hit){
   const head = (id, label, kept, total) => {
     const e = $(id);
     if (!e) return;
     e.innerHTML = !hit ? esc(label)
       : `${esc(label)} <span class="muted">${total.toLocaleString()} line` +
-        `${total===1?'':'s'}${kept < total ? ` (showing ${kept})` : ""}</span>`;
+        `${total===1?'':'s'}${kept < total ? ` (first ${kept})` : ""}</span>`;
   };
   head("corrLlHead", "LLVM IR", hit ? hit.ll.length : 0, hit ? hit.ll_total : 0);
   head("corrSHead", "GCN assembly", hit ? hit.s.length : 0, hit ? hit.s_total : 0);
 }
 
+let mcaVariant = "";  // mangled symbol; empty = primary
+
 function renderMca(){
   const m = M.mca;
   const el = $("mca");
   if (!m){ el.innerHTML = '<div class="empty">llvm-mca was not run</div>'; return; }
-  if (!m.available){
-    el.innerHTML = `<div class="warnbar">MCA model unavailable — ${esc(m.reason||'')}</div>` +
-      `<pre class="ln">${esc(m.detail||'')}</pre>`;
+
+  // per-variant picker
+  const pv = m.per_variant || {};
+  const syms = Object.keys(pv);
+  const variants = M.variants || [];
+  let picker = "";
+  if (syms.length > 1){
+    const opts = syms.map(s => {
+      const v = variants.find(v => v.sym === s);
+      const label = v ? v.label : s.slice(0, 60);
+      const sel = (mcaVariant === s || (!mcaVariant && s === (M.mca.arch ? s : ""))) ? " selected" : "";
+      return `<option value="${esc(s)}" title="${esc(v?.demangled || s)}"${sel}>${esc(label)}</option>`;
+    });
+    picker = `<div class="variant-bar"><label>kernel</label>` +
+      `<select id="mcaVariantSel">${opts.join("")}</select></div>`;
+  }
+
+  // resolve which variant's data to show
+  let cur = mcaVariant ? pv[mcaVariant] : null;
+  if (!cur) cur = pv[Object.keys(pv)[0]] || m;  // fallback to primary
+
+  if (!cur.available){
+    el.innerHTML = picker +
+      `<div class="warnbar">MCA model unavailable — ${esc(cur.reason||'')}</div>` +
+      `<pre class="ln">${esc(cur.detail||'')}</pre>`;
+    bindMcaPicker();
     return;
   }
-  const s = m.summary || {};
+  const s = cur.summary || {};
   const rows = Object.entries(s).map(([k,v]) =>
     `<tr><td class="l">${esc(k)}</td><td>${esc(String(v))}</td></tr>`).join("");
-  const press = (m.resources||[]).map(r =>
-    `<tr><td class="l">${esc(r.name)}</td><td>${r.pressure===null?'-':r.pressure}</td></tr>`).join("");
-  el.innerHTML =
-    (m.warnings||[]).map(w=>`<div class="warnbar">${esc(w)}</div>`).join("") +
+  el.innerHTML = picker +
+    mcaRegion(cur.region) +
+    (cur.warnings||[]).map(w=>`<div class="warnbar">${esc(w)}</div>`).join("") +
     `<div class="section-title">Summary</div><table class="res">${rows}</table>` +
-    (press ? `<div class="section-title">Resource pressure per iteration</div>
-              <table class="res"><tr><th class="l">Unit</th><th>Pressure</th></tr>${press}</table>` : "");
+    mcaByInstruction(cur);
+  bindMcaPicker();
+}
+
+function bindMcaPicker(){
+  const sel = $("mcaVariantSel");
+  if (sel) sel.onchange = () => { mcaVariant = sel.value; renderMca(); };
+}
+
+// Describe which slice of code these numbers are for: the whole point of the
+// tab is that it is the *mainloop*, not the whole kernel.
+function mcaRegion(r){
+  if (!r) return "";
+  const warn = r.auto_detected
+    ? `<div class="warnbar">Auto-selected region — may not correspond to the actual hot ` +
+      `region. Add <code>asm volatile("# LLVM-MCA-BEGIN name")</code> / <code>LLVM-MCA-END</code> ` +
+      `in your source to mark the region explicitly.</div>`
+    : "";
+  if (r.kind === "mca-marker")
+    return `<div class="mca-region"><b>Marked region</b> <code>${esc(r.label||'?')}</code> ` +
+      `&mdash; ${r.instructions} instructions ` +
+      `<span class="muted">(from # LLVM-MCA-BEGIN / # LLVM-MCA-END in source)</span></div>`;
+  if (r.kind === "mainloop")
+    return warn + `<div class="mca-region"><b>Main loop</b> at <code>${esc(r.label||'?')}</code> ` +
+      `&mdash; ${r.instructions} instructions, modelled as a steady-state block ` +
+      `<span class="muted">(prologue/epilogue excluded)</span></div>`;
+  return warn + `<div class="mca-region"><b>Whole kernel</b> ` +
+    `<span class="muted">(no loop back-edge found — showing the full function)</span></div>`;
+}
+
+// The CPU-style port table: one row per instruction, one column per hardware
+// unit, each cell a heat-shaded pressure so you can see at a glance which
+// execution unit every instruction lands on and where the loop is bottlenecked.
+function mcaByInstruction(m){
+  const names = m.resource_names || (m.resources||[]).map(r=>r.name);
+  const ins = m.instructions || [];
+  if (!names.length || !ins.length){
+    // fall back to the old aggregate view if the per-instruction table is absent
+    const press = (m.resources||[]).map(r =>
+      `<tr><td class="l">${esc(r.name)}</td><td>${r.pressure===null?'-':r.pressure}</td></tr>`).join("");
+    return press ? `<div class="section-title">Resource pressure per iteration</div>
+      <table class="res"><tr><th class="l">Unit</th><th>Pressure</th></tr>${press}</table>` : "";
+  }
+  // per-column max so the heat scale is meaningful for each unit independently
+  const colMax = names.map((_,c) =>
+    Math.max(0, ...ins.map(i => (i.pressure||[])[c] || 0)));
+  const short = n => n.replace(/^HW/, "");
+  const totals = (m.resources||[]).reduce((a,r)=>(a[r.name]=r.pressure,a),{});
+
+  const head = `<thead><tr>
+    <th class="n">#</th><th style="text-align:left">instruction</th>
+    <th title="micro-ops">uOps</th><th title="latency (cycles)">Lat</th>
+    <th title="reciprocal throughput">RThru</th>
+    ${names.map(n=>`<th class="port" title="${esc(n)}">${esc(short(n))}</th>`).join("")}
+  </tr></thead>`;
+
+  const cell = (p, c) => {
+    if (p === null || p === undefined) return `<td class="port">·</td>`;
+    const a = colMax[c] ? Math.min(1, p/colMax[c])*0.65 : 0;
+    return `<td class="port" style="background:rgba(137,180,250,${a.toFixed(3)});` +
+           `color:var(--fg)">${p}</td>`;
+  };
+  const body = ins.map((i,n) => `<tr>
+    <td class="n">${n+1}</td>
+    <td class="ins" title="${esc(i.text)}">${esc(i.text)}</td>
+    <td>${i.uops ?? ''}</td><td>${i.latency ?? ''}</td><td>${i.rthroughput ?? ''}</td>
+    ${names.map((_,c)=>cell((i.pressure||[])[c], c)).join("")}
+  </tr>`).join("");
+
+  const foot = `<tr><td class="n"></td><td class="ins"><b>pressure / iteration</b></td>
+    <td></td><td></td><td></td>
+    ${names.map(n=>`<td class="port"><b>${totals[n]===null||totals[n]===undefined?'·':totals[n]}</b></td>`).join("")}
+  </tr>`;
+
+  return `<div class="section-title">Per-instruction execution-unit pressure</div>
+    <div class="mca-wrap"><table class="mca">${head}<tbody>${body}${foot}</tbody></table></div>`;
 }
 
 function renderText(id, text){
@@ -948,7 +1310,7 @@ function renderBanner(){
       `<div class="kv"><span class="k">VGPR</span><span class="v ${k.vgpr>cap?'bad':''}">${k.vgpr}</span></div>`,
       `<div class="kv"><span class="k">AGPR</span><span class="v">${k.agpr}</span></div>`,
       `<div class="kv"><span class="k">SGPR</span><span class="v">${k.sgpr}</span></div>`,
-      `<div class="kv"><span class="k">LDS</span><span class="v">${k.lds_bytes.toLocaleString()} B</span></div>`,
+      `<div class="kv"><span class="k" title="Static LDS from .amdgpu_metadata; extern __shared__ (dynamic) shows 0">LDS (static)</span><span class="v">${k.lds_bytes.toLocaleString()} B</span></div>`,
       `<div class="kv"><span class="k">scratch</span><span class="v ${k.scratch_bytes?'warn':''}">${k.scratch_bytes} B</span></div>`,
       `<div class="kv"><span class="k">spills</span><span class="v ${(k.vgpr_spills+k.sgpr_spills)?'bad':''}">${k.vgpr_spills}v/${k.sgpr_spills}s</span></div>`,
       `<div class="kv"><span class="k">waves/SIMD</span><span class="v ${o.waves_per_simd<2?'warn':''}">${o.waves_per_simd ?? '?'}</span></div>`,
@@ -1001,16 +1363,22 @@ function renderResources(){
   if (!ks.length){ $("resources").innerHTML = '<div class="empty">no resource metadata</div>'; return; }
   const cols = ["vgpr","agpr","sgpr","lds_bytes","scratch_bytes","kernarg_bytes",
                 "vgpr_spills","sgpr_spills","max_flat_workgroup_size"];
+  const LDS_TIP = "This is the static LDS (group_segment_fixed_size from .amdgpu_metadata). " +
+    "Kernels using extern __shared__ (dynamic LDS) will show 0 here — the actual " +
+    "LDS size is set at launch and only visible in a runtime profile (rocprof).";
+  const colLabels = {
+    lds_bytes: `static LDS (B) <span class="info-i" title="${esc(LDS_TIP)}">&#9432;</span>`
+  };
   const occ = ["warps_per_block","block_lim_regs","block_lim_sgpr","block_lim_lds",
                "block_lim_waves","blocks_per_wgp","warps_per_wgp","waves_per_simd"];
   // the mangled symbol is 200+ characters and identical for the first 60 of
   // them across instantiations; show the demangled short form, keep the
   // symbol in the tooltip
-  const label = k => `<td class="l kname" title="${esc(k.name)}">` +
+  const label = k => `<td class="l kname" title="${esc(k.name)}">`  +
                      `${esc(k.short || k.name)}</td>`;
   $("resources").innerHTML =
     `<div class="section-title">Kernel resources</div><table class="res">
-      <tr><th class="l">kernel</th>${cols.map(c=>`<th>${c}</th>`).join("")}</tr>
+      <tr><th class="l">kernel</th>${cols.map(c=>`<th>${colLabels[c]||c}</th>`).join("")}</tr>
       ${ks.map(k=>`<tr>${label(k)}${cols.map(c=>`<td>${esc(String(k[c]))}</td>`).join("")}</tr>`).join("")}
      </table>
      <div class="section-title">Static occupancy (per WGP)</div><table class="res">
@@ -1025,6 +1393,161 @@ function selectTab(name){
     t.classList.toggle("on", t.dataset.p === name));
   document.querySelectorAll(".panel").forEach(p =>
     p.classList.toggle("on", p.id === name));
+}
+
+// ============================================================ pane search
+// Ctrl+F (or ⌘F) inside any scrollable pane: highlights matches, prev/next
+// navigation, and Escape to close.  Each pane tracks its own state.
+const _psState = new WeakMap();
+function paneSearch(container){
+  if (!container) return;
+  let s = _psState.get(container);
+  if (s) { s.bar.classList.add("open"); s.inp.focus(); s.inp.select(); return; }
+  const bar = document.createElement("div");
+  bar.className = "pane-search open";
+  bar.innerHTML = `<input placeholder="find…"><span class="count"></span>` +
+    `<button class="prev">▲</button><button class="next">▼</button><button class="close">✕</button>`;
+  const pre = container.querySelector("pre") || container;
+  container.insertBefore(bar, pre);
+  const inp = bar.querySelector("input"), cnt = bar.querySelector(".count");
+  s = {bar, inp, hits:[], cur:-1, overlay:null};
+  _psState.set(container, s);
+  function doSearch(){
+    if (s.overlay){ s.overlay.remove(); s.overlay = null; }
+    s.hits = []; s.cur = -1;
+    const q = inp.value;
+    if (!q){ cnt.textContent = ""; return; }
+    const target = pre.tagName === "PRE" ? pre : container.querySelector("pre");
+    if (!target){ cnt.textContent = ""; return; }
+    const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
+    const ql = q.toLowerCase();
+    const ranges = [];
+    while (walker.nextNode()){
+      const nd = walker.currentNode, txt = nd.textContent.toLowerCase();
+      let idx = 0;
+      while ((idx = txt.indexOf(ql, idx)) !== -1){
+        const r = document.createRange();
+        r.setStart(nd, idx); r.setEnd(nd, idx + q.length);
+        ranges.push(r); idx += q.length;
+      }
+    }
+    if (!ranges.length){ cnt.textContent = "0 / 0"; return; }
+    const hl = new Highlight(...ranges);
+    s.hits = ranges; s.cur = 0;
+    // Use CSS custom highlight if available, else wrap in <mark>
+    if (CSS.highlights){
+      CSS.highlights.set("pane-find", hl);
+      // we still need per-match scrolling, so track ranges
+    }
+    cnt.textContent = `1 / ${ranges.length}`;
+    scrollToHit(s);
+  }
+  function scrollToHit(s){
+    if (s.cur < 0 || s.cur >= s.hits.length) return;
+    const r = s.hits[s.cur];
+    const el = r.startContainer.parentElement;
+    if (el) el.scrollIntoView({block:"center", behavior:"smooth"});
+    cnt.textContent = `${s.cur+1} / ${s.hits.length}`;
+    // highlight current match with a temporary outline
+    document.querySelectorAll(".search-cur-mark").forEach(e => e.remove());
+    const rect = r.getBoundingClientRect();
+    if (rect.width){
+      const mark = document.createElement("span");
+      mark.className = "search-cur-mark";
+      mark.style.cssText = `position:fixed;left:${rect.left}px;top:${rect.top}px;` +
+        `width:${rect.width}px;height:${rect.height}px;outline:2px solid var(--yellow);` +
+        `background:rgba(249,226,175,.3);pointer-events:none;z-index:999;border-radius:2px`;
+      document.body.appendChild(mark);
+      setTimeout(() => mark.remove(), 1200);
+    }
+  }
+  inp.oninput = doSearch;
+  inp.onkeydown = e => {
+    if (e.key === "Enter"){ e.shiftKey ? nav(-1) : nav(1); e.preventDefault(); }
+    if (e.key === "Escape"){ bar.classList.remove("open"); e.stopPropagation(); }
+  };
+  function nav(dir){ if (!s.hits.length) return; s.cur = (s.cur + dir + s.hits.length) % s.hits.length; scrollToHit(s); }
+  bar.querySelector(".prev").onclick = () => nav(-1);
+  bar.querySelector(".next").onclick = () => nav(1);
+  bar.querySelector(".close").onclick = () => bar.classList.remove("open");
+  inp.focus();
+}
+
+// Ctrl+F / ⌘F opens pane search in the focused or active panel
+document.addEventListener("keydown", e => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "f"){
+    // find the scrollable pane under the mouse or the active panel
+    const active = document.querySelector(".panel.on");
+    if (!active) return;
+    e.preventDefault();
+    // prefer a tripane if Correlate is active
+    const tri = active.querySelector(".tripane:hover") || active.querySelector(".tripane");
+    const target = tri || active.querySelector(".pane:hover") || active.querySelector(".pane") || active;
+    paneSearch(target);
+  }
+});
+
+// ============================================================ resize handles
+// Drag-to-resize: sidebar ↔ main, and between the three correlate panes.
+function initSidebarResize(){
+  const sidebar = document.querySelector(".sidebar");
+  const handle = document.createElement("div");
+  handle.className = "resize-h";
+  handle.title = "drag to resize sidebar";
+  sidebar.parentElement.insertBefore(handle, sidebar.nextSibling);
+  let startX, startW;
+  handle.onmousedown = e => {
+    e.preventDefault(); startX = e.clientX; startW = sidebar.offsetWidth;
+    handle.classList.add("active");
+    const move = ev => { sidebar.style.width = Math.max(180, startW + ev.clientX - startX) + "px";
+                         sidebar.style.minWidth = sidebar.style.width; };
+    const up = () => { document.removeEventListener("mousemove", move);
+                       document.removeEventListener("mouseup", up); handle.classList.remove("active"); };
+    document.addEventListener("mousemove", move);
+    document.addEventListener("mouseup", up);
+  };
+}
+initSidebarResize();
+
+function initTriResize(){
+  // called after renderCorrelate paints the .tri grid; inserts handles between
+  // the three .tripane children and lets you drag column widths
+  const tri = document.querySelector(".tri");
+  if (!tri) return;
+  const panes = Array.from(tri.querySelectorAll(".tripane"));
+  if (panes.length < 2) return;
+  // remove old handles if re-rendering
+  tri.querySelectorAll(".resize-h").forEach(h => h.remove());
+
+  // current fr fractions (start equal)
+  const fracs = panes.map(() => 1);
+  function applyFracs(){ tri.style.gridTemplateColumns = fracs.map(f => f + "fr").join(" 5px "); }
+
+  for (let i = 0; i < panes.length - 1; i++){
+    const handle = document.createElement("div");
+    handle.className = "resize-h";
+    handle.style.height = "100%";
+    panes[i].after(handle);
+    handle.onmousedown = e => {
+      e.preventDefault();
+      handle.classList.add("active");
+      const totalW = tri.clientWidth - 5 * (panes.length - 1);
+      const startX = e.clientX;
+      const startL = fracs[i], startR = fracs[i+1];
+      const move = ev => {
+        const dx = ev.clientX - startX;
+        const dFrac = dx / totalW * fracs.reduce((a,b)=>a+b,0);
+        fracs[i]   = Math.max(0.1, startL + dFrac);
+        fracs[i+1] = Math.max(0.1, startR - dFrac);
+        applyFracs();
+      };
+      const up = () => { document.removeEventListener("mousemove", move);
+                         document.removeEventListener("mouseup", up); handle.classList.remove("active"); };
+      document.addEventListener("mousemove", move);
+      document.addEventListener("mouseup", up);
+    };
+  }
+  applyFracs();
 }
 
 function init(){
@@ -1078,7 +1601,7 @@ function init(){
   if (vis0.length) sel = vis0[0].order;
   else if (M.passes.length) sel = M.passes[0].order;
   renderBanner(); renderList(); renderDiff(); renderStages(); renderSource();
-  renderCorrelate(); renderMca(); renderResources();
+  renderCorrelate(); initTriResize(); renderMca(); renderResources();
   renderText("passtable", M.passes_txt);
   renderText("log", M.compile_log);
   selectTab(M.passes.length ? "passes" : (M.stages.length ? "stages" : "resources"));
