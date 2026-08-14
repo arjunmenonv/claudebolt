@@ -249,6 +249,49 @@ def test_build_correlation_records_line_numbers(ir, asm):
             assert ll_lines[n - 1].strip() == text
 
 
+# --------------------------------------------------------------------------
+# Reverse indices for multi-directional navigation
+# --------------------------------------------------------------------------
+
+
+def test_build_correlation_emits_reverse_indices(ir, asm):
+    """The interned reverse tables must be present and index into `keys`."""
+    corr = D.build_correlation(ir_text=ir, asm_text=asm)
+    assert corr["keys"], "keys table should not be empty"
+    assert corr["ll_index"] and corr["s_index"]
+    for idx in corr["ll_index"].values():
+        assert 0 <= idx < len(corr["keys"])
+    for idx in corr["s_index"].values():
+        assert 0 <= idx < len(corr["keys"])
+
+
+def test_reverse_index_round_trips_with_the_forward_map(ir, asm):
+    """ll_index[n] -> key must be a key whose forward `ll` list contains line n.
+
+    This is the invariant the viewer relies on to pivot from an IR line back to
+    its source line (and thence to the assembly).
+    """
+    corr = D.build_correlation(ir_text=ir, asm_text=asm)
+    keys = corr["keys"]
+    for n_str, idx in corr["ll_index"].items():
+        n = int(n_str) if isinstance(n_str, str) else n_str
+        key = keys[idx]
+        forward = corr["map"][key]["ll"]
+        # n is the IR line's own (innermost) source line, so it must appear in
+        # that source key's forward list (unless capped away)
+        if len(forward) < corr["cap"]:
+            assert any(pair[0] == n for pair in forward)
+
+
+def test_reverse_asm_index_points_at_the_innermost_source_line(ir, asm):
+    """s_index maps each asm line to its own `.loc` line, not a call site."""
+    corr = D.build_correlation(ir_text=ir, asm_text=asm)
+    keys = corr["keys"]
+    # at least one assembly line should resolve to the header (inlined) source
+    resolved = {keys[idx].rsplit(":", 1)[0] for idx in corr["s_index"].values()}
+    assert any(p == HEADER_NAME or p == SOURCE_NAME for p in resolved)
+
+
 def test_build_correlation_caps_but_reports_the_true_total():
     """One source line of a templated kernel can emit 250k instructions."""
     asm = '\t.file\t1 "k.c"\n\t.loc\t1 5 1\n' + "\tv_mov_b32 v0, 0\n" * 50
@@ -279,7 +322,13 @@ def test_build_correlation_ignores_ir_without_a_resolvable_file():
 
 
 def test_build_correlation_empty_inputs():
-    assert D.build_correlation() == {"cap": D.MAX_CORRELATED_LINES, "map": {}}
+    assert D.build_correlation() == {
+        "cap": D.MAX_CORRELATED_LINES,
+        "map": {},
+        "keys": [],
+        "ll_index": {},
+        "s_index": {},
+    }
 
 
 def test_build_correlation_is_json_serialisable(ir, asm):

@@ -297,7 +297,7 @@ artifacts/
     ├── stage_final.mca        llvm-mca report
     ├── sources/               copies of the sources the debug info names
     ├── sources.json           source index + per-line instruction counts
-    ├── correlation.json       source -> LLVM IR -> GCN line mapping
+    ├── correlation.json       source <-> LLVM IR <-> GCN line mapping (all directions)
     ├── resources.json         VGPR/SGPR/LDS/spills + occupancy per kernel
     ├── mca.json               parsed MCA summary
     ├── run.json               backend, flags, timestamp, IR levels
@@ -399,8 +399,8 @@ runtime cost — they emit only an assembly comment.
 | **Passes** | Every saved pass; click one to diff it against the previous. Filter by IR level, pipeline phase, or name. |
 | **Stages** | Final `.ll`, `.s`, disassembly and MCA report. |
 | **Source** | Your source with a per-line count of the GCN instructions attributed to it. |
-| **Correlate** | Source, LLVM IR and GCN side by side. Click a source line to see exactly what it became at each level. |
-| **MCA** | Static throughput, port pressure, per-instruction cycles. |
+| **Correlate** | Source, LLVM IR and GCN side by side, linked in every direction. Click a line in *any* pane — source, IR or GCN — and the other two highlight the lines that correspond to it (Nsight/Compiler-Explorer style). Reverse directions need the full IR/GCN, so pick a kernel on a multi-variant run. |
+| **MCA** | Static throughput, port pressure, per-instruction cycles. When the source marks several `# LLVM-MCA-BEGIN` regions, a region selector switches between them. |
 | **Resources** | VGPR/AGPR/SGPR, LDS, scratch, spills and occupancy per kernel. |
 | **Pass table** | `COMPILER_PASSES.txt`, including passes whose bodies were skipped. |
 | **Compile log** | The exact commands claudebolt ran. |

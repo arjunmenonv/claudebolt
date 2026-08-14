@@ -393,6 +393,11 @@ padding-right:10px;font-variant-numeric:tabular-nums;user-select:none}
 .corrrow.sel{background:var(--hover);box-shadow:inset 2px 0 0 var(--blue)}
 /* Correlate IR/GCN panes: matched lines highlighted in place */
 .tripane .hitline{background:rgba(137,180,250,.16);box-shadow:inset 2px 0 0 var(--blue)}
+/* every generated line is a pivot point back to its source line */
+.tripane .corrgen{display:block;cursor:pointer}
+.tripane .corrgen:hover{background:var(--hover)}
+.corr-hint{padding:5px 12px;background:var(--bg2);border-bottom:1px solid var(--border);
+font-size:11px;color:var(--muted)}
 .tripane .corrsep{display:block;color:var(--muted);text-align:center;opacity:.5;
 user-select:none;padding:2px 0}
 .corr-nav{display:flex;align-items:center;gap:4px;padding:3px 8px;background:var(--bg2);
@@ -1031,7 +1036,11 @@ function renderCorrelate(){
   };
 
   const shell = srcBody =>
-    `${tabs}${picker()}<div class="tri">` +
+    `${tabs}${picker()}` +
+    `<div class="corr-hint">Click any line — Source, LLVM IR or GCN — to correlate the ` +
+    `other two. Reverse directions need the full IR / GCN, so pick a kernel above on a ` +
+    `multi-variant run.</div>` +
+    `<div class="tri">` +
     `<div class="tripane"><h3>Source &mdash; ${esc(f.name)}</h3>` +
       `<pre id="corrSrc">${srcBody}</pre></div>` +
     `<div class="tripane"><h3 id="corrLlHead">LLVM IR</h3>` +
@@ -1071,19 +1080,15 @@ function renderCorrelate(){
 
   el.innerHTML = shell(src);
   bindTabs();
-  // Update only the IR/GCN panes on click, never the source pane, so its scroll
-  // position is kept (a full re-render used to snap it back to the top).
+  // Clicking a source line pivots the whole tab to it (source -> IR / GCN).
   el.querySelectorAll(".corrrow").forEach(r => r.onclick = () => {
     const key = r.dataset.key;
-    corrCur = (corrCur === key) ? null : key;
-    $("corrSrc").querySelectorAll(".corrrow.sel").forEach(x => x.classList.remove("sel"));
-    if (corrCur) r.classList.add("sel");
-    showCorrPanes();
+    pivotToKey((corrCur === key) ? null : key);
   });
   showCorrPanes();
 }
 
-const CORR_NONE = '<span class="ln muted">select a source line</span>';
+const CORR_NONE = '<span class="ln muted">select a line in any pane</span>';
 const CORR_GAP =
   '<span class="ln muted">no instructions here — this line was optimised away, ' +
   'folded into another, or inlined so its code is attributed to the callee</span>';
@@ -1101,39 +1106,111 @@ function showCorrPanes(){
 // per-pane navigation state for prev/next on highlighted matches
 const _corrNav = {};
 
+// The reverse index: which source line a generated (IR / GCN) line came from.
+// keys[] interns the "path:line" strings so the per-line maps stay small.
+function srcKeyForGen(ext, n){
+  if (!corrData) return null;
+  const idxMap = ext === "ll" ? corrData.ll_index : corrData.s_index;
+  if (!idxMap) return null;
+  const idx = idxMap[n];
+  if (idx === undefined || idx === null) return null;
+  return (corrData.keys || [])[idx] || null;
+}
+
+// Re-anchor the whole tab on a source line `key` ("path:line"), regardless of
+// which pane the click came from.  Everything is anchored on the source line,
+// so this single pivot drives all six directions (src<->ll<->s).
+function pivotToKey(key, opts){
+  opts = opts || {};
+  if (key){
+    const path = key.slice(0, key.lastIndexOf(":"));
+    if (path && path !== corrFile && srcByPath.has(path)){
+      // the line belongs to another source file: switch to its tab, then
+      // renderCorrelate repaints the source pane and calls showCorrPanes
+      corrCur = key;
+      corrFile = path;
+      renderCorrelate();
+      requestAnimationFrame(() => syncSourceSel(true));
+      return;
+    }
+  }
+  corrCur = key;
+  syncSourceSel(opts.scrollSource);
+  showCorrPanes();
+}
+
+// Move the source pane's selection highlight to corrCur without re-rendering it
+// (so its scroll position is preserved on same-file pivots).
+function syncSourceSel(scroll){
+  const srcEl = $("corrSrc");
+  if (!srcEl) return;
+  srcEl.querySelectorAll(".corrrow.sel").forEach(x => x.classList.remove("sel"));
+  if (!corrCur) return;
+  const row = [...srcEl.querySelectorAll(".corrrow")].find(r => r.dataset.key === corrCur);
+  if (row){
+    row.classList.add("sel");
+    if (scroll) row.scrollIntoView({block: "center", behavior: "smooth"});
+  }
+}
+
+// Make every generated line clickable: clicking pivots back to its source line.
+function bindGenClicks(el, ext){
+  el.querySelectorAll(".corrgen").forEach(row => row.onclick = () => {
+    const key = srcKeyForGen(ext, +row.dataset.n);
+    if (key) pivotToKey(key, {scrollSource: true});
+  });
+}
+
 function fillCorrPane(id, ext, hit){
   const el = $(id);
   if (!el) return;
-  if (!corrCur){ el.innerHTML = CORR_NONE; _corrNav[id] = null; return; }
   const nums = hit ? (hit[ext] || []).map(x => x[0]) : [];
-  if (!nums.length){ el.innerHTML = CORR_GAP; _corrNav[id] = null; return; }
+  const varFilter = corrVariant && VARIANT_FILTERABLE.has(ext);
+  // Nothing to anchor on and no variant to bound the size: prompt for a pick.
+  // (Rendering the whole unfiltered .ll / .s would be tens of MB of DOM.)
+  if (!corrCur && !varFilter){ el.innerHTML = CORR_NONE; _corrNav[id] = null; return; }
   stageLinesByExt(ext).then(all => {
     if ($(id) !== el) return;
-    let use = nums;
-    if (all && corrVariant && VARIANT_FILTERABLE.has(ext)){
-      const rg = symbolRanges(all, ext, corrVariant);
-      use = nums.filter(n => inRanges(n, rg));
-      if (!use.length){ el.innerHTML = CORR_VARIANT_GAP; _corrNav[id] = null; return; }
-    }
     if (!all){
+      // full stage text not shipped: fall back to the matched snippets
+      if (!corrCur){ el.innerHTML = CORR_NONE; _corrNav[id] = null; return; }
+      if (!nums.length){ el.innerHTML = CORR_GAP; _corrNav[id] = null; return; }
       el.innerHTML = hit[ext].map(([n, text]) =>
-          `<span class="ln hitline"><span class="g">${n}</span>${esc(text)}</span>`).join("");
+          `<span class="ln hitline corrgen" data-n="${n}"><span class="g">${n}</span>` +
+          `${esc(text)}</span>`).join("");
+      bindGenClicks(el, ext);
       return;
     }
-    // render the full assembly within the variant range, highlighting matches
-    const hits = new Set(use);
-    const sorted = [...hits].sort((a,b) => a - b);
+    let use = nums;
+    if (varFilter){
+      const rg = symbolRanges(all, ext, corrVariant);
+      use = nums.filter(n => inRanges(n, rg));
+    }
+    // A pivot is active but nothing here maps to it: explain the gap rather
+    // than dumping the whole (possibly tens-of-MB) stage into the DOM.
+    if (corrCur && !use.length){
+      el.innerHTML = varFilter ? CORR_VARIANT_GAP : CORR_GAP;
+      _corrNav[id] = null;
+      return;
+    }
+    // the render window: the picked variant's line range, else the whole file
+    // (only reached without a pivot when a variant bounds the size)
     let rangeStart = 1, rangeEnd = all.length;
-    if (corrVariant && VARIANT_FILTERABLE.has(ext)){
+    if (varFilter){
       const rg = symbolRanges(all, ext, corrVariant);
       if (rg.length){ rangeStart = rg[0][0]; rangeEnd = rg[rg.length-1][1]; }
     }
+    // render the range, highlighting the correlated lines; every line is a
+    // pivot point (.corrgen) so the reverse directions work from here
+    const hits = new Set(use);
     let rows = "";
     for (let n = rangeStart; n <= rangeEnd; n++)
-      rows += `<span class="ln${hits.has(n)?' hitline':''}" data-n="${n}">`  +
+      rows += `<span class="ln corrgen${hits.has(n)?' hitline':''}" data-n="${n}">` +
               `<span class="g">${n}</span>${esc(all[n-1] ?? "")}</span>`;
     el.innerHTML = rows;
-    // set up prev/next navigation
+    bindGenClicks(el, ext);
+    // set up prev/next navigation over the highlighted matches
+    const sorted = [...hits].sort((a,b) => a - b);
     _corrNav[id] = {sorted, cur: -1, el};
     if (sorted.length) corrNavJump(id, 0);
   });

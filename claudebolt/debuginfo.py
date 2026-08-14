@@ -300,6 +300,24 @@ def build_correlation(
     def bucket(key: str) -> dict[str, Any]:
         return out.setdefault(key, {"ll": [], "s": [], "ll_total": 0, "s_total": 0})
 
+    # Reverse indices for multi-directional navigation: given a generated line,
+    # which source line it came from.  Source keys are interned into `keys` so
+    # the maps carry a small integer per line rather than a repeated ~60-char
+    # path.  From these three tables the viewer derives all six directions
+    # (src<->ll, src<->s, ll<->s): everything is anchored on the source line.
+    keys: list[str] = []
+    key_id: dict[str, int] = {}
+
+    def intern(key: str) -> int:
+        i = key_id.get(key)
+        if i is None:
+            i = key_id[key] = len(keys)
+            keys.append(key)
+        return i
+
+    ll_index: dict[int, int] = {}  # ir line number -> keys[] index
+    s_index: dict[int, int] = {}   # asm line number -> keys[] index
+
     # Bridge for the assembly side: with -gline-tables-only a `.loc` on inlined
     # code names only the *callee* (innermost) line, so the call site would map
     # to no machine code.  The IR still carries the full `inlinedAt` chain, so
@@ -334,14 +352,20 @@ def build_correlation(
             # clicking the `foo(...)` line in the caller would find no IR.
             lid: int | None = int(m.group("id"))
             seen: set[int] = set()
+            innermost = True
             while lid is not None and lid not in seen and lid in locs:
                 seen.add(lid)
                 loc = locs[lid]
                 if loc["file"]:
-                    b = bucket(f"{canon(loc['file'])}:{loc['line']}")
+                    key = f"{canon(loc['file'])}:{loc['line']}"
+                    b = bucket(key)
                     b["ll_total"] += 1
                     if len(b["ll"]) < cap:
                         b["ll"].append([n, line.strip()])
+                    # reverse: this IR line's own (innermost) source location
+                    if innermost:
+                        ll_index[n] = intern(key)
+                        innermost = False
                 lid = loc.get("inlined_at")
 
     if asm_text:
@@ -352,6 +376,8 @@ def build_correlation(
                 continue
             path, _, ln = key.rpartition(":")
             callee = f"{canon(path)}:{ln}"
+            # reverse: this instruction's own (innermost) source location
+            s_index[n] = intern(callee)
             # the instruction's own (innermost) line, plus every call site it
             # was inlined into so a `foo(...)` line shows the code foo became
             for tkey in (callee, *inline_parents.get(callee, ())):
@@ -360,7 +386,13 @@ def build_correlation(
                 if len(b["s"]) < cap:
                     b["s"].append([n, line.strip()])
 
-    return {"cap": cap, "map": out}
+    return {
+        "cap": cap,
+        "map": out,
+        "keys": keys,
+        "ll_index": ll_index,
+        "s_index": s_index,
+    }
 
 
 def canonical_path(path: str, base: Path | str | None = None) -> str:
