@@ -20,6 +20,8 @@ running it.
 - [Telling claudebolt how to compile your kernel](#telling-claudebolt-how-to-compile-your-kernel)
 - [Triton kernels](#triton-kernels)
 - [Opening the viewer](#opening-the-viewer)
+  - [Viewing an already-collected artifact directory](#viewing-an-already-collected-artifact-directory)
+  - [Pruning a run to fewer kernel instantiations](#pruning-a-run-to-fewer-kernel-instantiations)
 - [What lands in the artifacts directory](#what-lands-in-the-artifacts-directory)
 - [Common options](#common-options)
 - [Reading the viewer](#reading-the-viewer)
@@ -233,6 +235,50 @@ python3 -m claudebolt.serve 8089 --artifacts /path/to/artifacts
 The artifacts root itself is `--artifacts`, else `$CLAUDEBOLT_ARTIFACTS`, else
 `./artifacts` next to the package.
 
+### Viewing an already-collected artifact directory
+
+If you have an existing run directory (collected on another machine, or from an
+earlier session), just point the server at its parent:
+
+```bash
+# serve a single run by pointing --artifacts at its parent
+python3 -m claudebolt.serve 8089 --artifacts /path/to/artifacts
+#  -> http://localhost:8089/<run_name>/viewer.html
+
+# example: you have artifacts/conv_kernel_20260809_074528/
+python3 -m claudebolt.serve 8089 --artifacts artifacts
+#  -> http://localhost:8089/conv_kernel_20260809_074528/viewer.html
+#  -> http://localhost:8089/latest/viewer.html   (if the latest symlink exists)
+```
+
+No toolchain, GPU or container is needed — the server and viewer are pure
+Python + browser JS.
+
+### Pruning a run to fewer kernel instantiations
+
+A templated kernel can produce hundreds of instantiations (the conv kernel
+has 320), bloating every tab.  To slice an existing run down to the configs you
+care about:
+
+```bash
+python3 -m claudebolt.prune artifacts/conv_kernel_20260809_074528 \
+        --keep Tile_CW32_KW32_KB64
+```
+
+This matches the fragment against the *demangled* kernel name, then rewrites
+`stage_final.{ll,s,disasm}`, `resources.json`, `correlation.json` and
+`viewer.html` in place — no recompile.  Repeatable and comma-separated:
+
+```bash
+python3 -m claudebolt.prune artifacts/latest --keep KB64,KB32
+```
+
+At collection time, `--keep` does the same thing and also limits the pass dump:
+
+```bash
+./dev.sh ./run.sh --source kernel.cpp --config conv_hip.toml --keep Tile_CW32_KW32_KB64
+```
+
 ---
 
 ## What lands in the artifacts directory
@@ -294,6 +340,7 @@ run without recompiling, or if you care about the functions that
 --flag '-ffast-math'     extra compiler flag (repeatable)
 
 --kernel NAME            kernel symbol of interest
+--keep FRAGMENT          keep only instantiations matching FRAGMENT (repeatable)
 --filter-funcs NAME      limit the pass dump to these functions
 --block-threads 256      threads per block for the occupancy estimate
 

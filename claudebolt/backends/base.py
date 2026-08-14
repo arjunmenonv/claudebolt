@@ -38,6 +38,7 @@ class Opts:
     compile_commands: Path | None = None
     project_config: Path | None = None
     filter_funcs: str | None = None
+    keep: list[str] = field(default_factory=list)
     kernel_name: str | None = None
     run_mca: bool = True
     run_disasm: bool = True

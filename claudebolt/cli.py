@@ -37,6 +37,11 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--kernel", dest="kernel_name", default=None, help="kernel symbol of interest")
     ap.add_argument("--filter-funcs", default=None,
                     help="limit -print-after-all output to these functions")
+    ap.add_argument("--keep", action="append", default=[], metavar="FRAGMENT",
+                    help="keep only kernel instantiations whose demangled name contains "
+                         "FRAGMENT (e.g. Tile_CW32_KW32_KB64); prunes every tab, not just "
+                         "the pass dump. Repeatable/comma-separated (OR); use '+' to AND "
+                         "terms within one fragment (e.g. Layer_3x3s1_128+Spl_LdsPipe).")
     ap.add_argument("--artifacts", default=None, help="artifacts root (default: ./artifacts)")
     ap.add_argument("--run-name", default=None, help="artifact subdirectory name")
     ap.add_argument("--no-viewer", action="store_true", help="skip viewer.html generation")
@@ -72,6 +77,7 @@ def opts_from_args(args: argparse.Namespace) -> Opts:
         compile_commands=Path(args.compile_commands) if args.compile_commands else None,
         project_config=Path(args.project_config) if args.project_config else None,
         filter_funcs=args.filter_funcs,
+        keep=list(args.keep),
         kernel_name=args.kernel_name,
         run_mca=not args.no_mca,
         run_disasm=not args.no_disasm,
