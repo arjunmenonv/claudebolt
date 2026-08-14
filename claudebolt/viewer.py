@@ -398,6 +398,11 @@ padding-right:10px;font-variant-numeric:tabular-nums;user-select:none}
 .tripane .corrgen:hover{background:var(--hover)}
 .corr-hint{padding:5px 12px;background:var(--bg2);border-bottom:1px solid var(--border);
 font-size:11px;color:var(--muted)}
+.pane-toggles{display:flex;align-items:center;gap:6px;padding:6px 12px;background:var(--bg2);
+border-bottom:1px solid var(--border);font-size:11px}
+.pane-toggles .ptog{padding:2px 10px;border-radius:11px;border:1px solid var(--border);
+background:transparent;color:var(--muted);font:inherit;font-size:11px;cursor:pointer}
+.pane-toggles .ptog.on{background:var(--surf);color:var(--fg);border-color:var(--blue)}
 .tripane .corrsep{display:block;color:var(--muted);text-align:center;opacity:.5;
 user-select:none;padding:2px 0}
 .corr-nav{display:flex;align-items:center;gap:4px;padding:3px 8px;background:var(--bg2);
@@ -953,6 +958,10 @@ function renderSource(){
 // interleaving and register allocation around them stay visible.
 let corrCur = null, corrFile = null, corrData = null, corrPending = null;
 let corrVariant = "";        // mangled symbol to restrict the IR/GCN panes to, or ""
+// pane layout, persisted across re-renders: column fractions and hide flags for
+// [Source, LLVM IR, GCN].  Drag the handles to resize; toggle chips to hide.
+let corrFracs = [1, 1, 1];
+let corrHidden = [false, false, false];
 const corrStageLines = {};   // ext -> string[] of the whole stage artifact
 const corrRangeCache = {};   // "ext\0sym" -> [[start,end],...] line ranges of that symbol
 const CORR_CTX = 4;          // lines of context shown on each side of a match
@@ -1035,8 +1044,14 @@ function renderCorrelate(){
            `<span class="muted">restricts the IR / GCN panes to one instantiation</span></div>`;
   };
 
+  const paneToggles = () =>
+    `<div class="pane-toggles"><span class="muted">panes</span>` +
+    ["Source", "LLVM IR", "GCN"].map((nm, i) =>
+      `<button class="ptog${corrHidden[i] ? "" : " on"}" data-i="${i}">${nm}</button>`).join("") +
+    `<span class="muted">drag the dividers to resize</span></div>`;
+
   const shell = srcBody =>
-    `${tabs}${picker()}` +
+    `${tabs}${picker()}${paneToggles()}` +
     `<div class="corr-hint">Click any line — Source, LLVM IR or GCN — to correlate the ` +
     `other two. Reverse directions need the full IR / GCN, so pick a kernel above on a ` +
     `multi-variant run.</div>` +
@@ -1057,6 +1072,15 @@ function renderCorrelate(){
       t.onclick = () => { corrFile = t.dataset.p; corrCur = null; renderCorrelate(); });
     const sv = $("corrVariantSel");
     if (sv) sv.onchange = () => { corrVariant = sv.value; showCorrPanes(); };
+    // hide / show a pane; never let the last visible one be hidden
+    el.querySelectorAll(".ptog").forEach(b => b.onclick = () => {
+      const i = +b.dataset.i, hiding = !corrHidden[i];
+      if (hiding && corrHidden.filter(h => !h).length <= 1) return;
+      corrHidden[i] = hiding;
+      b.classList.toggle("on", !hiding);
+      initTriResize();
+    });
+    initTriResize();  // (re)insert the drag handles + apply the saved layout
   };
 
   const lines = sourceLines(f.path);
@@ -1607,36 +1631,42 @@ function initSidebarResize(){
 initSidebarResize();
 
 function initTriResize(){
-  // called after renderCorrelate paints the .tri grid; inserts handles between
-  // the three .tripane children and lets you drag column widths
+  // (Re)build the correlate layout: hide the panes flagged in corrHidden, and
+  // put a drag handle between each pair of consecutive *visible* panes.  Column
+  // fractions live in corrFracs so both survive a renderCorrelate() repaint.
   const tri = document.querySelector(".tri");
   if (!tri) return;
   const panes = Array.from(tri.querySelectorAll(".tripane"));
-  if (panes.length < 2) return;
-  // remove old handles if re-rendering
+  if (!panes.length) return;
   tri.querySelectorAll(".resize-h").forEach(h => h.remove());
 
-  // current fr fractions (start equal)
-  const fracs = panes.map(() => 1);
-  function applyFracs(){ tri.style.gridTemplateColumns = fracs.map(f => f + "fr").join(" 5px "); }
+  panes.forEach((p, i) => { p.style.display = corrHidden[i] ? "none" : ""; });
+  const vis = panes.map((_, i) => i).filter(i => !corrHidden[i]);
 
-  for (let i = 0; i < panes.length - 1; i++){
+  // in-flow children are the visible panes plus the handles between them, so
+  // the column template lists one fr per visible pane, 5px handles interleaved
+  const applyCols = () =>
+    tri.style.gridTemplateColumns = vis.map(i => corrFracs[i] + "fr").join(" 5px ");
+
+  for (let k = 0; k < vis.length - 1; k++){
+    const a = vis[k], b = vis[k + 1];
     const handle = document.createElement("div");
     handle.className = "resize-h";
     handle.style.height = "100%";
-    panes[i].after(handle);
+    handle.title = "drag to resize";
+    panes[a].after(handle);  // hidden panes between a and b are display:none
     handle.onmousedown = e => {
       e.preventDefault();
       handle.classList.add("active");
-      const totalW = tri.clientWidth - 5 * (panes.length - 1);
+      const totalW = tri.clientWidth - 5 * (vis.length - 1);
       const startX = e.clientX;
-      const startL = fracs[i], startR = fracs[i+1];
+      const sumFr = vis.reduce((s, i) => s + corrFracs[i], 0);
+      const startA = corrFracs[a], startB = corrFracs[b];
       const move = ev => {
-        const dx = ev.clientX - startX;
-        const dFrac = dx / totalW * fracs.reduce((a,b)=>a+b,0);
-        fracs[i]   = Math.max(0.1, startL + dFrac);
-        fracs[i+1] = Math.max(0.1, startR - dFrac);
-        applyFracs();
+        const dFrac = (ev.clientX - startX) / totalW * sumFr;
+        corrFracs[a] = Math.max(0.1, startA + dFrac);
+        corrFracs[b] = Math.max(0.1, startB - dFrac);
+        applyCols();
       };
       const up = () => { document.removeEventListener("mousemove", move);
                          document.removeEventListener("mouseup", up); handle.classList.remove("active"); };
@@ -1644,7 +1674,7 @@ function initTriResize(){
       document.addEventListener("mouseup", up);
     };
   }
-  applyFracs();
+  applyCols();
 }
 
 function init(){
