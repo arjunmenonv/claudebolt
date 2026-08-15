@@ -399,7 +399,7 @@ runtime cost — they emit only an assembly comment.
 | **Passes** | Every saved pass; click one to diff it against the previous. Filter by IR level, pipeline phase, or name. |
 | **Stages** | Final `.ll`, `.s`, disassembly and MCA report. |
 | **Source** | Your source with a per-line count of the GCN instructions attributed to it. |
-| **Correlate** | Source, LLVM IR and GCN side by side, linked in every direction. Click a line in *any* pane — source, IR or GCN — and the other two highlight the lines that correspond to it (Nsight/Compiler-Explorer style). Reverse directions need the full IR/GCN, so pick a kernel on a multi-variant run. |
+| **Correlate** | Source, LLVM IR and GCN side by side, linked in every direction. Click a line in *any* pane — source, IR or GCN — and the other two highlight the lines that correspond to it (Nsight/Compiler-Explorer style). Reverse directions need the full IR/GCN, so pick a kernel on a multi-variant run. Drag the dividers to resize the panes, and use the *panes* toggles to hide any you don't need. |
 | **MCA** | Static throughput, port pressure, per-instruction cycles. When the source marks several `# LLVM-MCA-BEGIN` regions, a region selector switches between them. |
 | **Resources** | VGPR/AGPR/SGPR, LDS, scratch, spills and occupancy per kernel. |
 | **Pass table** | `COMPILER_PASSES.txt`, including passes whose bodies were skipped. |
@@ -414,6 +414,10 @@ Keyboard shortcuts in the Passes tab:
 | `s` or `d` | toggle split vs unified diff |
 | `c` | toggle source correlation in the diff |
 | `/` | focus the search box |
+
+Any scrollable pane — a Stages view, either Correlate pane, or the MCA tables —
+takes **Ctrl+F** (⌘F) for an in-pane find with match highlighting and prev/next
+navigation; Escape closes it.
 
 The banner shows arch, register counts and occupancy, plus grouped warnings
 for register spilling or exceeding the VGPR encoding cap.

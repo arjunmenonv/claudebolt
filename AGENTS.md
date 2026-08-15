@@ -1,0 +1,39 @@
+# AGENTS.md — claudebolt
+
+Godbolt-style IR/assembly explorer for GPU kernels. Point it at a kernel source; it compiles, captures every compiler pass, final GCN assembly, register/occupancy figures, and `llvm-mca` timings, then writes a self-contained `viewer.html`. Design rationale in `DESIGN.md`; usage in `README.md`.
+
+## Architecture (do not break)
+
+- **Two enforced halves**: *collection* (needs the toolchain) and *analysis + viewer* (needs neither ROCm nor Triton). They are joined only by the `RawDumps` contract (`backends/base.py`) and the on-disk artifact layout.
+- `viewer.py`, `collect.py`, and `parse_passes.py` import **no** backend and **no** toolchain. A run collected on a GPU box must regenerate its viewer on a laptop. `test_analysis_does_not_import_triton` guards this — keep it passing.
+- Adding a compiler = one new `Backend` subclass in `backends/`, registered (lazy import) in `backends/__init__.py`. Nothing downstream changes.
+- Backends: `hip` (hipcc/C++) and `triton`. Both Triton-like DSLs (cuTile, CuTe) should copy `backends/triton.py`: run the user's Python in a subprocess with dump switches on, then read IR back from a private cache.
+
+## Environment
+
+- `./dev.sh <cmd>` runs in the ROCm+CK container (`claudebolt-dev`) for the `hip` backend; mounts the host tree at `/workspace` and hands file ownership back on exit.
+- `./triton.sh <cmd>` runs in a `rocm/pytorch` (torch + Triton) container.
+- Default arch is `gfx1201` (RDNA4). The occupancy model in `resources.py` is a deliberate transcription of `project/conv/python/scripts/occupancy_reference.py`; keep them in agreement.
+
+## Key facts
+
+- **Match the deployed binary**: analyze the full/slim TU, not a standalone single-kernel file — inlining/SROA decisions differ.
+- **Only hardware-relevant pass bodies are saved** by default (~1,800 passes; ~1,357 skipped). They stay listed in `COMPILER_PASSES.txt` marked `(body not saved)`. Pass `--all-phases` to keep everything.
+- **`--module-scope`** is required for IR-level source correlation inside the pass diff — function-scope printing omits the `!DILocation` table. Makes dumps much larger. The Source and Correlate tabs work either way.
+- **Large runs must be served over HTTP** (`python3 -m claudebolt.serve 8089`): past ~8 MB of pass text the viewer stops inlining bodies and fetches them same-origin, which `file://` blocks. Small runs open directly over `file://`.
+- **Correlation** uses `-gline-tables-only` (IR `!dbg`/`!DILocation`; GCN DWARF `.loc`). It is anchored on the source line: `correlation.json` carries the forward `map` (source → IR/GCN) plus interned reverse indices (`keys`, `ll_index`, `s_index`) so the Correlate tab pivots in all directions from a click in *any* pane. Those reverse indices only exist in runs collected *after* that feature landed; older runs degrade to forward-only.
+- **Templated kernels**: a conv kernel emits ~320 instantiations. Slice with `--keep <fragment>` at collect time or `python3 -m claudebolt.prune <run> --keep <fragment>` after (matches the demangled name, rewrites artifacts in place, no recompile).
+- **MCA region markers**: `asm volatile("# LLVM-MCA-BEGIN name")` / `... -END name`. Compile to assembly comments that survive optimization; multiple/nested named regions are supported. Each marked region is analysed independently — the first is the primary result and the rest ride under `regions`, with a region selector in the MCA tab. Without markers, MCA auto-selects the largest back-edge loop (yellow banner).
+- **`llvm-mca` AMDGPU support is the biggest risk**: every failure returns a structured `{"available": False, "reason": ...}`, never an exception.
+
+## Testing
+
+```bash
+./dev.sh pytest -q               # full suite, ROCm container
+./triton.sh pytest -q            # full suite, Triton container
+pytest -q -m "not integration"   # host, no toolchain (fakes the compiler)
+```
+
+- Unit tests need no GPU/compiler and cover parsers, classifiers, flag resolution, resource/occupancy maths, viewer generation, and both backends' cache/dump handling.
+- Only `integration`-marked tests shell out to a real `hipcc`/Triton.
+- Discipline for new backends: capture one real per-pass dump as a fixture and unit-test the classifier against it (as `tests/test_parse_passes.py` does). Do not add a code path you cannot test against real output.
