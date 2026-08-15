@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from .backends.base import ClaudeboltError
-from .collect import STAGE_LABELS, sort_stages
+from .collect import STAGE_LABELS, STAGE_ORDER, sort_stages  # noqa: F401  (STAGE_ORDER re-exported via __all__)
 from .pipeline import HARDWARE_PHASES, PHASE_LABELS, PHASES, classify
 
 # `\d{3,}`: a real kernel runs well past 999 passes, and those files must not be dropped
