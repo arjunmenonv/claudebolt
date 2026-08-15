@@ -93,10 +93,6 @@ class RawDumps:
     #: optional in-place refinement of `PassEntry.level` (see `parse_passes`)
     level_classifier: Callable[[list], None] | None = None
 
-    def ext_for_level(self, level: str) -> str:
-        """File extension used for per-pass files at `level`."""
-        return self.level_ext.get(level, "txt")
-
 
 class Backend(ABC):
     """Base class for all collection backends."""
@@ -117,6 +113,3 @@ class Backend(ABC):
     def available(self) -> bool:
         """Whether the toolchain this backend needs is present on this host."""
         return True
-
-    def describe(self) -> str:
-        return f"{self.name} (levels: {', '.join(self.ir_levels) or 'none'})"

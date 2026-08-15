@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from .backends.base import ClaudeboltError
-from .collect import STAGE_LABELS, STAGE_ORDER, sort_stages
+from .collect import STAGE_LABELS, sort_stages
 from .pipeline import HARDWARE_PHASES, PHASE_LABELS, PHASES, classify
 
 # `\d{3,}`: a real kernel runs well past 999 passes, and those files must not be dropped
@@ -454,8 +454,6 @@ border:1px solid var(--border);border-radius:4px;font:inherit;font-size:11px}
 .pane-search button{background:transparent;border:1px solid var(--border);color:var(--fg2);
 border-radius:3px;padding:2px 7px;cursor:pointer;font:inherit;font-size:10px}
 .pane-search button:hover{background:var(--hover)}
-.search-hl{background:rgba(249,226,175,.35);border-radius:2px}
-.search-hl.cur{background:rgba(249,226,175,.65);outline:1px solid var(--yellow)}
 ::highlight(pane-find){background:rgba(249,226,175,.35);color:inherit}
 """
 
@@ -964,7 +962,6 @@ let corrFracs = [1, 1, 1];
 let corrHidden = [false, false, false];
 const corrStageLines = {};   // ext -> string[] of the whole stage artifact
 const corrRangeCache = {};   // "ext\0sym" -> [[start,end],...] line ranges of that symbol
-const CORR_CTX = 4;          // lines of context shown on each side of a match
 
 // Line ranges (1-based, inclusive) that a single kernel instantiation occupies
 // in the whole .ll / .s, so a source line's matches can be filtered down to the
@@ -1536,10 +1533,9 @@ function paneSearch(container){
   const pre = container.querySelector("pre");
   container.insertBefore(bar, pre || container.firstChild);
   const inp = bar.querySelector("input"), cnt = bar.querySelector(".count");
-  s = {bar, inp, hits:[], cur:-1, overlay:null};
+  s = {bar, inp, hits:[], cur:-1};
   _psState.set(container, s);
   function doSearch(){
-    if (s.overlay){ s.overlay.remove(); s.overlay = null; }
     s.hits = []; s.cur = -1;
     const q = inp.value;
     if (!q){ cnt.textContent = ""; return; }
@@ -1562,13 +1558,12 @@ function paneSearch(container){
       }
     }
     if (!ranges.length){ cnt.textContent = "0 / 0"; return; }
-    const hl = new Highlight(...ranges);
     s.hits = ranges; s.cur = 0;
-    // Use CSS custom highlight if available, else wrap in <mark>
-    if (CSS.highlights){
-      CSS.highlights.set("pane-find", hl);
-      // we still need per-match scrolling, so track ranges
-    }
+    // paint every match via the CSS Custom Highlight API where supported;
+    // scrollToHit outlines the current one regardless, so older browsers still
+    // navigate matches, just without the persistent tint
+    if (window.CSS && CSS.highlights)
+      CSS.highlights.set("pane-find", new Highlight(...ranges));
     cnt.textContent = `1 / ${ranges.length}`;
     scrollToHit(s);
   }

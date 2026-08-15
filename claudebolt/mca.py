@@ -235,58 +235,6 @@ def extract_mainloop(asm_text: str, kernel: str | None = None) -> tuple[str, dic
     return "\n".join(body) + "\n", {"found": True, "label": label, "instructions": n_instr}
 
 
-def extract_label_region(
-    asm_text: str, label: str, kernel: str | None = None
-) -> tuple[str, dict[str, Any]]:
-    """Extract the block starting at `label` up to the next label or back-edge.
-
-    This is the manual override for when the automatic mainloop heuristic picks
-    the wrong region.  The body runs from the line after `label:` through either
-    (a) a back-edge branch targeting `label` (if it is a loop), or (b) the next
-    label at the same or outer scope, whichever comes first.
-
-    ``label`` should include the dot: ``".LBB0_5"``.
-    """
-    region = _kernel_region_lines(asm_text, kernel)
-    if not region:
-        return "", {"found": False, "label": label}
-
-    label_at: dict[str, int] = {}
-    for i, ln in enumerate(region):
-        m = _LABEL_RE.match(ln)
-        if m:
-            label_at[m.group("name")] = i
-
-    start = label_at.get(label)
-    if start is None:
-        return "", {"found": False, "label": label,
-                    "reason": f"label {label!r} not found in kernel",
-                    "available_labels": sorted(label_at.keys())}
-
-    # end: first back-edge to this label, else next top-level label, else end
-    end = len(region)
-    for i in range(start + 1, len(region)):
-        mb = _BRANCH_RE.match(region[i])
-        if mb and mb.group("target") == label:
-            end = i + 1  # include the branch itself
-            break
-        m2 = _LABEL_RE.match(region[i])
-        if m2 and not m2.group("name").startswith(".Ltmp"):
-            end = i
-            break
-
-    body = [region[k] for k in range(start + 1, end) if not _LABEL_RE.match(region[k])]
-    n_instr = len(body)
-    is_loop = any(
-        _BRANCH_RE.match(region[k]) and _BRANCH_RE.match(region[k]).group("target") == label
-        for k in range(start + 1, end)
-    )
-    return "\n".join(body) + "\n", {
-        "found": True, "label": label, "instructions": n_instr,
-        "is_loop": is_loop,
-    }
-
-
 # --------------------------------------------------------------------------
 # Parsing llvm-mca output
 # --------------------------------------------------------------------------
