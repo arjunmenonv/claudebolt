@@ -137,7 +137,9 @@ def test_scope_dedupes_reschedule_stages():
     kept = sch.scope_regions(regions + [stage2])
     bb76 = [r for r in kept if r["bb"] == 76]
     assert len(bb76) == 1
-    assert bb76[0]["schedule"] == stage2["schedule"]
+    # the last stage's order wins (then trimmed to the SUs after the BEGIN marker)
+    marker_pos = stage2["schedule"].index(first["markers"][0]["su"])
+    assert bb76[0]["schedule"] == stage2["schedule"][marker_pos + 1:]
 
 
 # --------------------------------------------------------------------------
