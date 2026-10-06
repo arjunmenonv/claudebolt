@@ -509,7 +509,8 @@ table.sched tr.su.marker td{color:var(--mauve);font-style:italic}
 .info.open .tip{display:block}
 .sched-graph-bar{padding:6px 10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:11px}
 .sched-graph-bar button.on{font-weight:bold;border-color:var(--blue)}
-.echip{cursor:pointer;padding:1px 6px;border-radius:4px;border:1px solid transparent;display:inline-flex;align-items:center;gap:4px}
+.echip{cursor:pointer;padding:1px 6px;border-radius:4px;border:1px solid transparent;display:inline-flex;align-items:center;gap:5px}
+.echip .info{color:var(--muted);border-color:var(--muted)}
 .echip:hover{border-color:var(--border)}.echip.on{border-color:var(--yellow);background:var(--surf)}
 .sched-svg{overflow:auto;background:var(--bg);border-top:1px solid var(--border)}
 .sched-svg svg{display:block}
@@ -1749,9 +1750,17 @@ function schedSvg(r, mode){
 function schedGraphView(r){
   const order = schedOrder(r);
   const hasCycles = order.length && order.every(su => su.cycle != null && su.side !== "bot");
+  const EDGE_HELP = {
+    Data: "RAW (LLVM SDep::Data) \u2014 true dependence: the destination reads a register the source writes. Edge latency = the producer's model write latency (lat column), i.e. the cycles the consumer must wait. The only edge kind that carries values; RAW chains define d/h and the critical path.",
+    Out:  "WAW (SDep::Output) \u2014 both nodes write the same register (e.g. consecutive WMMAs accumulating into the same d[ir][ikw], or physical-register reuse after RA). Latency 0/1: a pure ordering constraint, no data flows.",
+    Anti: "WAR (SDep::Anti) \u2014 the destination overwrites a register the source still reads. Latency 0/1: pre-RA it comes from tied operands (two-address WMMA $vdst = $src2), post-RA from register reuse. Ordering only.",
+    Ord:  "Ord (SDep::Order) \u2014 non-register ordering: memory dependences alias analysis cannot disprove (ds_store before a ds_load to possibly the same LDS address), barrier / waitcnt / volatile ordering (the LLVM-MCA asm markers), and the chain to the region exit. Not a resource conflict: resource contention is modelled per cycle (HWVALU/HWLGKM counts), not as edges.",
+    artificial: "artificial \u2014 edges added by a DAG mutation rather than by the program: the IGroupLP sched_group_barrier / iglp_opt pipeline (forces the [DS, WMMA, VALU] grouping), load/store clustering (keeps adjacent memory ops together), AMDGPU's MFMA/WMMA shadow fill, etc. Drawn with the colour of their kind and a long dash.",
+  };
   const chip = (key, label, col, dash) => `<span class="echip${schedEdgeHL===key?' on':''}" data-k="${key}" ` +
     `style="color:${col}" title="click: highlight only these edges (click again to clear)">` +
-    `<svg width="26" height="8"><line x1="1" y1="4" x2="25" y2="4" stroke="${col}" stroke-width="2"${dash ? ` stroke-dasharray="${dash}"` : ''}/></svg> ${label}</span>`;
+    `<svg width="26" height="8"><line x1="1" y1="4" x2="25" y2="4" stroke="${col}" stroke-width="2"${dash ? ` stroke-dasharray="${dash}"` : ''}/></svg> ${label}` +
+    `<span class="info" tabindex="0" data-noclick="1">i<span class="tip">${esc(EDGE_HELP[key] || "")}</span></span></span>`;
   const bar = `<div class="sched-graph-bar">` +
     `<button id="schedGmSched" class="${schedGraphMode==='sched'?'on':''}">schedule order</button>` +
     `<button id="schedGmTime" class="${schedGraphMode==='time'?'on':''}"${hasCycles ? '' : ' disabled title="no top-down model cycles for this region"'}>model cycles</button>` +
@@ -1953,7 +1962,9 @@ function renderScheduler(){
   $("schedDotBtn").onclick = copySchedDot;
   const gm = (id, m) => { const b = $(id); if (b) b.onclick = () => { schedGraphMode = m; renderScheduler(); }; };
   gm("schedGmSched", "sched"); gm("schedGmDag", "dag"); gm("schedGmTime", "time");
-  el.querySelectorAll(".echip").forEach(c => { c.onclick = () => { schedEdgeHL = schedEdgeHL === c.dataset.k ? null : c.dataset.k; renderScheduler(); }; });
+  el.querySelectorAll(".echip").forEach(c => { c.onclick = ev => {
+    if (ev.target.closest(".info")) return;          // the (i) icon toggles its tooltip only
+    schedEdgeHL = schedEdgeHL === c.dataset.k ? null : c.dataset.k; renderScheduler(); }; });
   if ($("schedSvgSave")) $("schedSvgSave").onclick = () => schedSaveSvg(false);
   if ($("schedPngSave")) $("schedPngSave").onclick = () => schedSaveSvg(true);
   el.querySelectorAll("g.nd").forEach(g => { g.onclick = () => { schedSel = +g.dataset.su; renderScheduler(); }; });
