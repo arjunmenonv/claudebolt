@@ -44,7 +44,9 @@ from typing import Any
 # ---------------------------------------------------------------------------
 
 REGION_MARK = "********** MI Scheduling **********"
-_PICK_NEXT = "ScheduleDAGMILive::schedule picking next node"
+# pre-RA prints "ScheduleDAGMILive::schedule picking next node", post-RA
+# "ScheduleDAGMI::schedule picking next node" -- match the common tail
+_PICK_NEXT = "::schedule picking next node"
 _FINAL_MARK = "*** Final schedule for %bb."
 
 _KBB_RE = re.compile(r"^(?P<kernel>\S.*):%bb\.(?P<bb>\d+)\s*$")
@@ -74,6 +76,11 @@ _PICKING_RE = re.compile(r"^Picking:\s+Cand SU\((?P<su>\d+)\)\s+(?P<reason>\S+)"
 _SCHEDULING_RE = re.compile(r"^Scheduling SU\((?P<su>\d+)\)")
 _QUEUE_RE = re.compile(r"^Queue (?P<q>[\w.]+):\s*(?P<ids>[\d ]*)\s*$")
 _PREFER_RE = re.compile(r"^Prefer:\s+SU\((?P<su>\d+)\)")
+# model issue cycle of the SU just scheduled ("  Ready @12c") and which boundary
+# picked it ("Pick Top TOP-PATH [post-RA]" / "Picking from Bot:")
+_READY_RE = re.compile(r"^\s+Ready @(?P<cyc>\d+)c")
+_PICKSIDE_RE = re.compile(r"^(?:Pick (?P<a>Top|Bot)\b|Picking from (?P<b>Top|Bot):)")
+_CRITPATH_RE = re.compile(r"^Critical Path: \((?P<how>[^)]*)\)\s*(?P<n>\d+)")
 
 # a "file:line:col" token inside the appended source annotation
 _FLC_RE = re.compile(r"([^\s@\[\];:]+(?::[^\s@\[\];:]+)*:\d+:\d+)")
@@ -173,7 +180,7 @@ def parse_trace(lines: Iterable[str]) -> list[dict[str, Any]]:
             reg = {
                 "kernel": "", "bb": None, "region_instrs": None,
                 "pressure": {}, "sus": [], "edges": [], "decisions": [],
-                "schedule": [], "markers": [],
+                "schedule": [], "markers": [], "critpath": None,
             }
             su = None
             dec = None
@@ -206,6 +213,9 @@ def parse_trace(lines: Iterable[str]) -> list[dict[str, Any]]:
                 # fall through to SU handling below
 
         if mode == "sus":
+            if m := _CRITPATH_RE.match(line):
+                reg["critpath"] = int(m.group("n"))
+                continue
             if _FINAL_MARK in line:
                 pass  # handled by final branch below
             elif _PICK_NEXT in line or line.startswith(("Queue ", "Cand ", "Pick")):
@@ -274,16 +284,20 @@ def parse_trace(lines: Iterable[str]) -> list[dict[str, Any]]:
                     # anything else ends the field block but stays in sus mode
                     continue
 
+        if mode in ("sus", "decisions") and (m := _CRITPATH_RE.match(line)):
+            reg["critpath"] = int(m.group("n"))
+            continue
+
         if mode == "decisions":
             if _FINAL_MARK in line:
                 pass  # handled below
             else:
                 if _PICK_NEXT in line:
                     close_dec()
-                    dec = {"ready": {}, "cands": [], "pick": None, "scheduled": None}
+                    dec = {"ready": {}, "cands": [], "pick": None, "scheduled": None, "cycle": None, "side": None}
                     continue
                 if dec is None:
-                    dec = {"ready": {}, "cands": [], "pick": None, "scheduled": None}
+                    dec = {"ready": {}, "cands": [], "pick": None, "scheduled": None, "cycle": None, "side": None}
                 if m := _QUEUE_RE.match(line):
                     ids = [int(x) for x in m.group("ids").split()]
                     dec["ready"][m.group("q")] = ids
@@ -293,6 +307,13 @@ def parse_trace(lines: Iterable[str]) -> list[dict[str, Any]]:
                     continue
                 if m := _SCHEDULING_RE.match(line):
                     dec["scheduled"] = int(m.group("su"))
+                    continue
+                if m := _READY_RE.match(line):
+                    if dec.get("scheduled") is not None and dec.get("cycle") is None:
+                        dec["cycle"] = int(m.group("cyc"))
+                    continue
+                if m := _PICKSIDE_RE.match(line):
+                    dec["side"] = (m.group("a") or m.group("b")).lower()
                     continue
                 if m := _CAND_RE.search(line):
                     cand = {"su": int(m.group("su")), "reason": m.group("reason")}
@@ -511,9 +532,14 @@ def build_artifact(
     for ri, r in enumerate(kept_regions):
         kname = r["kernel"]
         kentry = kernels.setdefault(kname, {"kernel": kname, "regions": []})
+        # model issue cycle per SU from the decision log ("Ready @Nc"); for
+        # bottom-up picks the clock counts from the region END (side == "bot")
+        cyc = {d["scheduled"]: (d.get("cycle"), d.get("side"))
+               for d in r["decisions"] if d.get("scheduled") is not None}
         sus_out = []
         for su in r["sus"]:
             gid = f"{ri}:{su['id']}"
+            c, side = cyc.get(su["id"], (None, None))
             key = srckey(su["loc"])
             if key is not None:
                 src_index.setdefault(key, []).append(gid)
@@ -526,6 +552,8 @@ def build_artifact(
                 "depth": su["depth"],
                 "height": su["height"],
                 "rp_diff": su["rp_diff"],
+                "cycle": c,
+                "side": side,
                 "src": key,
                 "stack": [k for k in (srckey(s) for s in su["stack"]) if k],
                 "marker": su["marker"],
@@ -536,6 +564,7 @@ def build_artifact(
             "mca_region": r.get("mca_region", ""),
             "region_instrs": r["region_instrs"],
             "pressure": r["pressure"],
+            "critpath": r.get("critpath"),
             "sus": sus_out,
             "edges": r["edges"],
             "decisions": decisions,
