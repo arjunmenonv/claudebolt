@@ -273,3 +273,27 @@ def test_viewer_without_scheduler_json(tmp_path):
     assert model["scheduler"] is None
     # the tab still exists; its renderer shows the opt-in hint at runtime
     assert 'data-p="scheduler"' in viewer.render_html(model)
+
+
+# ---- toolchain version check -------------------------------------------------
+from claudebolt.scheduler import _parse_version_string, toolchain_check  # noqa: E402
+
+
+def test_parse_version_string_clang_and_llc():
+    c = _parse_version_string(
+        "HIP version: 7.13.99004 AMD clang version 23.0.0git "
+        "(https://github.com/ROCm/llvm-project.git 43215c73116c407735c85a180d174f718798c328+PATCHED:2506c552d8428e2cc1778bef048b20f818e06bb3)",
+        "/opt/rocm/bin/hipcc")
+    assert c["major"] == 23 and c["version"] == "23.0.0git"
+    assert c["hash"] == "43215c73116c407735c85a180d174f718798c328"
+    l = _parse_version_string("AOMP-24.0-80 Source ID:24.0-80-36357b LLVM version 24.0.0git Optimized build with assertions.", "llc")
+    assert l["major"] == 24 and l["hash"] is None
+
+
+def test_toolchain_check_uses_recorded_compiler_version(tmp_path):
+    # llc path that does not exist -> llc fields None, compiler from the recorded string
+    t = toolchain_check("/nonexistent/hipcc", str(tmp_path / "llc"),
+                        compiler_version="AMD clang version 23.0.0git (x 43215c73116c407735c85a180d174f718798c328)")
+    assert t["compiler"]["major"] == 23
+    assert t["llc"]["major"] is None
+    assert t["major_match"] is False and t["hash_match"] is None

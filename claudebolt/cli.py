@@ -56,6 +56,9 @@ def build_parser() -> argparse.ArgumentParser:
                          "has no -debug-only and is skipped with a note.")
     ap.add_argument("--sched-llc", default=None,
                     help="path to the assertions-enabled llc for --debug-machine-scheduler")
+    ap.add_argument("--require-matching-llc", action="store_true",
+                    help="skip the Scheduler tab (with an error) unless the debug llc has the "
+                         "same LLVM major version as the compiler that built the binary")
     ap.add_argument("--sched-llc-arg", action="append", default=[], metavar="FLAG",
                     help="extra backend flag for the debug llc (repeatable), e.g. "
                          "-amdgpu-sched-strategy=max-ilp; keep in sync with --flag -mllvm ...")
@@ -130,12 +133,14 @@ def main(argv: list[str] | None = None) -> int:
             kernels=list(args.keep) or None,
             make_viewer=not args.no_viewer,
             llc_args=args.sched_llc_arg,
+            require_match=args.require_matching_llc,
         )
         if data.get("available"):
             v = data.get("verification", {})
             ratio = f"{round(v['ratio'] * 100)}%" if v.get("available") else "n/a"
             print(f"scheduler: {data['n_regions']} regions, {data['n_sus']} SUs, "
                   f"asm match {ratio}")
+            print(scheduler_mod.toolchain_summary(data.get("toolchain", {})), file=sys.stderr)
         else:
             print(f"scheduler: skipped — {data.get('reason')}", file=sys.stderr)
 

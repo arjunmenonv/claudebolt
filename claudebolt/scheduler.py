@@ -654,6 +654,75 @@ def run_llc(
     return regions, debug_asm, proc.returncode or 0
 
 
+_VER_RE = re.compile(r"(?:clang|LLVM) version (?P<ver>(?P<major>\d+)\.(?P<minor>\d+)[\w.]*)")
+_HASH_RE = re.compile(r"\b(?P<h>[0-9a-f]{40})\b")
+
+
+def tool_version(path: str) -> dict[str, Any]:
+    """``<tool> --version`` reduced to {path, version, major, hash, raw}.
+
+    Works for hipcc/clang ("AMD clang version 23.0.0git (<url> <hash>+PATCHED:…)")
+    and llc ("LLVM version 24.0.0git" with an optional "Source ID"/hash line).
+    Missing fields are ``None``; the call never raises.
+    """
+    out: dict[str, Any] = {"path": path, "version": None, "major": None, "hash": None, "raw": ""}
+    try:
+        proc = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=60)
+        raw = (proc.stdout or "") + (proc.stderr or "")
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        out["raw"] = f"({exc})"
+        return out
+    out["raw"] = " ".join(raw.split())[:300]
+    if m := _VER_RE.search(raw):
+        out["version"] = m.group("ver")
+        out["major"] = int(m.group("major"))
+    if m := _HASH_RE.search(raw):
+        out["hash"] = m.group("h")
+    return out
+
+
+def _parse_version_string(raw: str | None, path: str | None) -> dict[str, Any]:
+    out: dict[str, Any] = {"path": path, "version": None, "major": None, "hash": None, "raw": raw or ""}
+    if raw:
+        if m := _VER_RE.search(raw):
+            out["version"] = m.group("ver")
+            out["major"] = int(m.group("major"))
+        if m := _HASH_RE.search(raw):
+            out["hash"] = m.group("h")
+    return out
+
+
+def toolchain_check(compiler: str | None, llc: str,
+                    compiler_version: str | None = None) -> dict[str, Any]:
+    """Compare the LLVM of the compiler that built the binary with the debug llc.
+
+    The scheduler trace is only representative of the shipped code if both are
+    the same LLVM; an asm-similarity ratio alone cannot prove that. ``major_match``
+    is the hard criterion (same LLVM major), ``hash_match`` the ideal one (same
+    source commit; ``None`` when either tool prints no commit hash).
+    """
+    # prefer the version string recorded at collection time (the compiler may
+    # live in a container the analysis host cannot run)
+    c = _parse_version_string(compiler_version, compiler) if compiler_version else (
+        tool_version(compiler) if compiler else _parse_version_string(None, None))
+    l = tool_version(llc)
+    major_match = (c["major"] is not None and l["major"] is not None and c["major"] == l["major"])
+    hash_match = (c["hash"] == l["hash"]) if (c["hash"] and l["hash"]) else None
+    return {"compiler": c, "llc": l, "major_match": major_match, "hash_match": hash_match}
+
+
+def toolchain_summary(t: dict[str, Any]) -> str:
+    """One-line human verdict for the CLI."""
+    if not t:
+        return "toolchain: unknown"
+    c, l = t.get("compiler", {}), t.get("llc", {})
+    verdict = ("same LLVM commit" if t.get("hash_match") else
+               "same LLVM major, commit differs/unknown" if t.get("major_match") else
+               "LLVM VERSION MISMATCH -- trace is not representative of the shipped code")
+    return (f"toolchain: compiler LLVM {c.get('version')} ({(c.get('hash') or '?')[:12]}) vs "
+            f"debug llc LLVM {l.get('version')} ({(l.get('hash') or '?')[:12]}): {verdict}")
+
+
 def _unavailable(reason: str) -> dict[str, Any]:
     return {"available": False, "reason": reason}
 
@@ -664,6 +733,7 @@ def build(
     arch: str | None = None,
     kernels: Iterable[str] | None = None,
     llc_args: Iterable[str] | None = None,
+    require_match: bool = False,
 ) -> dict[str, Any]:
     """Produce the ``scheduler.json`` payload for an existing run directory.
 
@@ -690,6 +760,14 @@ def build(
     if run_json.is_file():
         meta = json.loads(run_json.read_text()).get("meta", {})
     arch = arch or meta.get("flags", {}).get("arch") or "gfx1201"
+
+    toolchain = toolchain_check(meta.get("flags", {}).get("compiler"), llc,
+                                compiler_version=meta.get("compiler_version"))
+    if require_match and not toolchain["major_match"]:
+        return _unavailable(
+            "LLVM version mismatch: compiler "
+            f"{toolchain['compiler']['version']} vs debug llc {toolchain['llc']['version']} "
+            "(--require-matching-llc)")
 
     llc_args = list(llc_args or [])
     regions, debug_asm, rc = run_llc(llc, ll_path, arch, extra_args=llc_args)
@@ -718,6 +796,7 @@ def build(
         kept, verification, arch=arch, llc=llc, corr_keys=corr_keys,
     )
     data["llc_args"] = llc_args
+    data["toolchain"] = toolchain
     return data
 
 
@@ -729,6 +808,7 @@ def collect(
     write: bool = True,
     make_viewer: bool = True,
     llc_args: Iterable[str] | None = None,
+    require_match: bool = False,
 ) -> dict[str, Any]:
     """`build` then persist ``scheduler.json`` and refresh the viewer.
 
@@ -736,7 +816,8 @@ def collect(
     existing Correlate machinery can pivot from a source line to SU nodes.
     """
     run_dir = Path(run_dir)
-    data = build(run_dir, llc=llc, arch=arch, kernels=kernels, llc_args=llc_args)
+    data = build(run_dir, llc=llc, arch=arch, kernels=kernels, llc_args=llc_args,
+                 require_match=require_match)
     if not write:
         return data
 
@@ -769,6 +850,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--keep", action="append", default=None,
                     help="restrict to a kernel (mangled substring); repeatable")
     ap.add_argument("--no-viewer", action="store_true", help="skip viewer refresh")
+    ap.add_argument("--require-matching-llc", action="store_true",
+                    help="refuse to collect when the debug llc's LLVM major differs from the compiler's")
     ap.add_argument("--llc-arg", action="append", default=[], metavar="FLAG",
                     help="extra llc backend flag (repeatable), e.g. "
                          "-amdgpu-sched-strategy=max-ilp; must match the build")
@@ -777,6 +860,7 @@ def main(argv: list[str] | None = None) -> int:
     data = collect(
         args.run_dir, llc=args.llc, arch=args.arch, kernels=args.keep,
         make_viewer=not args.no_viewer, llc_args=args.llc_arg,
+        require_match=args.require_matching_llc,
     )
     if not data.get("available"):
         print(f"scheduler: skipped — {data.get('reason')}", file=sys.stderr)
@@ -787,6 +871,7 @@ def main(argv: list[str] | None = None) -> int:
         f"scheduler.json: {data['n_regions']} regions, {data['n_sus']} SUs, "
         f"asm-match ratio {ratio} -> {Path(args.run_dir) / 'scheduler.json'}"
     )
+    print(toolchain_summary(data.get("toolchain", {})), file=sys.stderr)
     return 0
 
 

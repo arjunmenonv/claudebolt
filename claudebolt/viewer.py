@@ -498,6 +498,9 @@ table.sched tr.su.selrow td{background:rgba(137,180,250,.16);box-shadow:inset 2p
 table.sched tr.su.marker td{color:var(--mauve);font-style:italic}
 .sched-dot{white-space:pre;font-size:11px;padding:8px 12px;line-height:1.4}
 .sched-dot .a{color:var(--blue)}.sched-dot .l{color:var(--muted)}
+.info{display:inline-block;width:12px;height:12px;line-height:12px;border-radius:50%;border:1px solid var(--muted);color:var(--muted);font-size:9px;text-align:center;cursor:help;position:relative;vertical-align:middle;font-weight:normal}
+.info .tip{display:none;position:absolute;left:50%;top:16px;transform:translateX(-30%);z-index:50;width:360px;white-space:normal;text-align:left;font-size:11px;line-height:1.4;padding:8px 10px;border-radius:6px;background:var(--surf);color:var(--fg);border:1px solid var(--border);box-shadow:0 4px 14px rgba(0,0,0,.5);font-weight:normal}
+.info:hover .tip,.info:focus .tip{display:block}
 .sched-graph-bar{padding:6px 10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:11px}
 .sched-graph-bar button.on{font-weight:bold;border-color:var(--blue)}
 .echip{cursor:pointer;padding:1px 6px;border-radius:4px;border:1px solid transparent;display:inline-flex;align-items:center;gap:4px}
@@ -1791,12 +1794,18 @@ function schedScheduleTable(r){
       `<td title="model issue cycle${su.side==='bot'?' (bottom-up pick: counted from the region end)':''}">${su.cycle != null ? (su.side==='bot' ? '\u2212' : '') + su.cycle : ''}</td>` +
       `<td class="mi">${esc(su.rp_diff||'')}</td></tr>`;
   }).join("");
+  const info = (txt) => `<span class="info" tabindex="0">i<span class="tip">${esc(txt)}</span></span>`;
+  const T_LAT = "lat \u2014 write latency of this instruction in the subtarget scheduling model (SISchedule.td, GFX12SpeedModel): cycles after issue until a consumer may read the result. v_wmma = 5 (falls back to Write32Bit, same as v_add), ds_load = 20, global_load = 320, SALU = 2. This is the number the list scheduler uses to decide whether a dependent instruction 'would stall'.";
+  const T_D   = "d (Depth) \u2014 longest latency-weighted path from the TOP of the region to this node through its predecessors: the earliest model cycle at which it can issue if everything before it is scheduled ASAP. Nodes with the largest d+h lie on the critical path; the top-down zone uses depth (TOP-DEPTH/TOP-PATH) as a tie-break.";
+  const T_H   = "h (Height) \u2014 longest latency-weighted path from this node to the BOTTOM of the region through its successors: how much latency-bound work still depends on it. The bottom-up zone (the GCN pre-RA scheduler's default direction) prefers large h (BOT-HEIGHT/BOT-PATH); region critical path = max(d + h).";
+  const T_CYC = "cyc \u2014 model issue cycle of this node from the decision log ('Ready @Nc'): the zone clock when the scheduler placed it, counted from the region top for top-down picks and from the region END for bottom-up picks (shown negative). Model cycles only: no occupancy, no s_waitcnt, WMMA at latency 5.";
+  const T_RP  = "rp\u0394 (Pressure Diff) \u2014 register-pressure delta applied when this node is scheduled, per pressure set: 'VGPR_32 -2' = it is the last use of a 2-VGPR value (frees 2), 'VGPR_32 4' = it defines a new 4-VGPR live value (a WMMA accumulator or an A fragment), 'SReg_32 -1' for scalar regs. Empty = neutral. Summed against VGPRCriticalLimit / Excess to trigger the REG-CRIT / REG-EXCESS tie-breaks.";
   return `<table class="sched"><thead><tr><th class="n">#</th><th class="n">node</th>` +
-    `<th class="op">opcode</th><th title="model latency">lat</th>` +
-    `<th title="depth from region top">d</th>` +
-    `<th title="height to region bottom = critical-path distance">h</th>` +
-    `<th title="model issue cycle from the decision log (Ready @Nc); negative = bottom-up pick, counted from the region end">cyc</th>` +
-    `<th class="op" title="register-pressure delta">rp&#916;</th></tr></thead>` +
+    `<th class="op">opcode</th><th>lat ${info(T_LAT)}</th>` +
+    `<th>d ${info(T_D)}</th>` +
+    `<th>h ${info(T_H)}</th>` +
+    `<th>cyc ${info(T_CYC)}</th>` +
+    `<th class="op">rp&#916; ${info(T_RP)}</th></tr></thead>` +
     `<tbody>${rows}</tbody></table>`;
 }
 
@@ -1858,9 +1867,20 @@ function schedBanner(s){
   } else if (v.reason){
     ratio = `<span class="kv muted">verification: ${esc(v.reason)}</span>`;
   }
+  let tc = "";
+  const t = s.toolchain;
+  if (t && t.llc){
+    const c = t.compiler || {}, l = t.llc || {};
+    const cls = t.hash_match ? "good" : t.major_match ? "mid" : "bad";
+    const verdict = t.hash_match ? "same LLVM commit" : t.major_match ? "same LLVM major, different build/commit"
+                  : "LLVM VERSION MISMATCH \u2014 schedule is NOT the shipped compiler's";
+    tc = `<span class="kv"><span class="k">toolchain</span> <span class="sched-ratio ${cls}" ` +
+      `title="compiler: ${esc(c.raw||'?')}\nllc: ${esc(l.raw||'?')}">` +
+      `hipcc LLVM ${esc(c.version||'?')} vs llc LLVM ${esc(l.version||'?')} \u2014 ${verdict}</span></span>`;
+  }
   return `<div class="sched-banner">` +
     `<span class="kv"><span class="k">arch</span> <span class="v">${esc(s.arch||'?')}</span></span>` +
-    ratio +
+    tc + ratio +
     `<span class="kv muted" title="${esc(s.llc||'')}">via assertions llc</span>` +
     `<span class="sched-actions">` +
     `<button id="schedTogEdges" class="${schedRight==='edges'?'':''}">` +

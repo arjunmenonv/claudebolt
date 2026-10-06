@@ -508,6 +508,14 @@ class HipLlvmBackend(Backend):
             level_ext=dict(self.level_ext),
         )
         dumps.meta["flags"] = flags.to_dict()
+        # record the compiler's own version string so a later scheduler pass
+        # (possibly on another machine) can check the debug llc against it
+        try:
+            vp = subprocess.run([flags.compiler, "--version"], capture_output=True,
+                                text=True, timeout=60)
+            dumps.meta["compiler_version"] = " ".join(((vp.stdout or "") + (vp.stderr or "")).split())[:300]
+        except (OSError, subprocess.TimeoutExpired):
+            dumps.meta["compiler_version"] = None
         dumps.meta["source"] = str(flags.source)
         # the compile directory resolves the relative paths in `.file`/`.loc`,
         # and doubles as the first place to look for a moved source tree
