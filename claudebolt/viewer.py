@@ -477,8 +477,12 @@ border-bottom:1px solid var(--border);font-size:11px;align-items:center}
 .sched-actions button{background:transparent;border:1px solid var(--border);color:var(--fg2);
 border-radius:4px;padding:3px 10px;cursor:pointer;font:inherit;font-size:11px}
 .sched-actions button:hover{background:var(--hover);color:var(--fg)}
-.sched-cols{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--border);
+.sched-cols{display:grid;grid-template-columns:var(--sched-left,50%) 6px minmax(0,1fr);background:var(--border);
 height:calc(100vh - 210px)}
+.sched-split{cursor:col-resize;background:var(--border);position:relative}
+.sched-split:hover,.sched-split.drag{background:var(--blue)}
+.sched-split::after{content:"\22ee";position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);color:var(--muted);font-size:12px}
+.sched-cols.dragging{user-select:none;cursor:col-resize}
 .sched-col{background:var(--bg);display:flex;flex-direction:column;min-width:0;overflow:hidden}
 .sched-col h3{margin:0;padding:6px 12px;font-size:11px;font-weight:normal;color:var(--blue);
 background:var(--bg2);border-bottom:1px solid var(--border)}
@@ -499,8 +503,10 @@ table.sched tr.su.marker td{color:var(--mauve);font-style:italic}
 .sched-dot{white-space:pre;font-size:11px;padding:8px 12px;line-height:1.4}
 .sched-dot .a{color:var(--blue)}.sched-dot .l{color:var(--muted)}
 .info{display:inline-block;width:12px;height:12px;line-height:12px;border-radius:50%;border:1px solid var(--muted);color:var(--muted);font-size:9px;text-align:center;cursor:help;position:relative;vertical-align:middle;font-weight:normal}
-.info .tip{display:none;position:absolute;left:50%;top:16px;transform:translateX(-30%);z-index:50;width:360px;white-space:normal;text-align:left;font-size:11px;line-height:1.4;padding:8px 10px;border-radius:6px;background:var(--surf);color:var(--fg);border:1px solid var(--border);box-shadow:0 4px 14px rgba(0,0,0,.5);font-weight:normal}
-.info:hover .tip,.info:focus .tip{display:block}
+/* the tip is position:fixed and placed by JS so it is never clipped by the
+   pane's overflow:auto / the column boundary */
+.info .tip{display:none;position:fixed;z-index:200;width:380px;max-width:calc(100vw - 24px);white-space:normal;text-align:left;font-size:11px;line-height:1.45;padding:8px 10px;border-radius:6px;background:var(--surf);color:var(--fg);border:1px solid var(--border);box-shadow:0 4px 14px rgba(0,0,0,.5);font-weight:normal;cursor:default}
+.info.open .tip{display:block}
 .sched-graph-bar{padding:6px 10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:11px}
 .sched-graph-bar button.on{font-weight:bold;border-color:var(--blue)}
 .echip{cursor:pointer;padding:1px 6px;border-radius:4px;border:1px solid transparent;display:inline-flex;align-items:center;gap:4px}
@@ -1574,6 +1580,7 @@ function renderResources(){
 // Graphviz export.  Data is produced offline by scheduler.py against an
 // assertions llc; the viewer only draws it.
 let schedK = 0, schedR = 0, schedRight = "edges", schedSel = null;
+let schedSplit = null;   // left-column width in px (null = 50%), persists across re-renders
 
 function schedRegion(){
   const s = M.scheduler;
@@ -1927,9 +1934,10 @@ function renderScheduler(){
     : schedRight === "graph" ? "DAG dependency edges drawn over the final schedule"
     : "DAG dependency edges (successors)";
   el.innerHTML = schedBanner(s) + pickers + schedInfo(k, r) +
-    `<div class="sched-cols">` +
+    `<div class="sched-cols" id="schedCols"${schedSplit ? ` style="--sched-left:${schedSplit}px"` : ""}>` +
     `<div class="sched-col"><h3>Final schedule (top \u2192 bottom = issue order)</h3>` +
       `<div class="body">${schedScheduleTable(r)}</div></div>` +
+    `<div class="sched-split" id="schedSplit" title="drag to resize"></div>` +
     `<div class="sched-col"><h3>${rightTitle}</h3>` +
       `<div class="body">${right}</div></div></div>`;
 
@@ -1948,6 +1956,39 @@ function renderScheduler(){
   if ($("schedSvgSave")) $("schedSvgSave").onclick = () => schedSaveSvg(false);
   if ($("schedPngSave")) $("schedPngSave").onclick = () => schedSaveSvg(true);
   el.querySelectorAll("g.nd").forEach(g => { g.onclick = () => { schedSel = +g.dataset.su; renderScheduler(); }; });
+  // draggable splitter between the two panes
+  const cols = $("schedCols"), split = $("schedSplit");
+  if (cols && split){
+    split.onmousedown = ev => {
+      ev.preventDefault();
+      const rect = cols.getBoundingClientRect();
+      cols.classList.add("dragging"); split.classList.add("drag");
+      const move = e => {
+        const w = Math.min(rect.width - 240, Math.max(240, e.clientX - rect.left));
+        schedSplit = Math.round(w);
+        cols.style.setProperty("--sched-left", schedSplit + "px");
+      };
+      const up = () => { cols.classList.remove("dragging"); split.classList.remove("drag");
+        window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); };
+      window.addEventListener("mousemove", move); window.addEventListener("mouseup", up);
+    };
+    split.ondblclick = () => { schedSplit = null; cols.style.removeProperty("--sched-left"); };
+  }
+  // (i) tooltips: position:fixed, placed next to the icon, clamped to the viewport
+  el.querySelectorAll(".info").forEach(ic => {
+    const tip = ic.querySelector(".tip");
+    const show = () => {
+      ic.classList.add("open");
+      const r = ic.getBoundingClientRect();
+      tip.style.top = (r.bottom + 6) + "px";
+      let left = r.left - 40;
+      left = Math.max(12, Math.min(left, window.innerWidth - tip.offsetWidth - 12));
+      tip.style.left = left + "px";
+    };
+    const hide = () => ic.classList.remove("open");
+    ic.onmouseenter = show; ic.onmouseleave = hide; ic.onfocus = show; ic.onblur = hide;
+    ic.onclick = ev => { ev.stopPropagation(); ic.classList.contains("open") ? hide() : show(); };
+  });
   el.querySelectorAll("tr.su").forEach(tr => {
     tr.onclick = () => {
       schedSel = +tr.dataset.su;
