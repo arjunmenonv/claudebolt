@@ -251,8 +251,9 @@ def test_pass_bodies_are_interned(hip_run):
     assert len(model["passes"]) == 20
     assert len(model["contents"]) == 1  # one distinct body
     assert {p["ci"] for p in model["passes"]} == {0}
-    # and the HTML stays proportionally small
-    assert (run.run_dir / "viewer.html").stat().st_size < 80_000
+    # and the HTML stays proportionally small: the bulk of the size is the fixed
+    # CSS/JS template (which grows as tabs are added), not the 20 interned bodies
+    assert (run.run_dir / "viewer.html").stat().st_size < 110_000
 
 
 def test_large_runs_switch_to_lazy_loading(hip_run):

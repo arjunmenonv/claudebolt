@@ -48,6 +48,17 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--no-mca", action="store_true", help="skip llvm-mca")
     ap.add_argument("--no-disasm", action="store_true", help="skip llvm-objdump disassembly")
     ap.add_argument("--no-passes", action="store_true", help="skip the -print-after-all dump")
+    ap.add_argument("--debug-machine-scheduler", action="store_true",
+                    help="after collecting, run the LLVM machine scheduler over "
+                         "stage_final.ll and add the Scheduler tab (SU-DAG, final "
+                         "schedule, decisions). Needs an assertions-enabled llc — set "
+                         "$CLAUDEBOLT_SCHED_LLC or --sched-llc; the release ROCm llc "
+                         "has no -debug-only and is skipped with a note.")
+    ap.add_argument("--sched-llc", default=None,
+                    help="path to the assertions-enabled llc for --debug-machine-scheduler")
+    ap.add_argument("--sched-llc-arg", action="append", default=[], metavar="FLAG",
+                    help="extra backend flag for the debug llc (repeatable), e.g. "
+                         "-amdgpu-sched-strategy=max-ilp; keep in sync with --flag -mllvm ...")
     ap.add_argument("--module-scope", action="store_true",
                     help="print the whole module after each pass instead of just the "
                          "pass's own scope (much larger dumps)")
@@ -108,6 +119,26 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     print(result.summary())
+
+    if args.debug_machine_scheduler:
+        from . import scheduler as scheduler_mod
+
+        data = scheduler_mod.collect(
+            result.run_dir,
+            llc=args.sched_llc,
+            arch=args.arch,
+            kernels=list(args.keep) or None,
+            make_viewer=not args.no_viewer,
+            llc_args=args.sched_llc_arg,
+        )
+        if data.get("available"):
+            v = data.get("verification", {})
+            ratio = f"{round(v['ratio'] * 100)}%" if v.get("available") else "n/a"
+            print(f"scheduler: {data['n_regions']} regions, {data['n_sus']} SUs, "
+                  f"asm match {ratio}")
+        else:
+            print(f"scheduler: skipped — {data.get('reason')}", file=sys.stderr)
+
     if result.viewer:
         print(f"viewer: {result.viewer}")
     if args.serve is not None:

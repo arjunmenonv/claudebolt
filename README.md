@@ -42,6 +42,7 @@ running it.
 | `llvm-mca` | static cycle estimates | MCA tab says unavailable |
 | `llvm-objdump` | disassembly stage | Disassembly stage missing |
 | `llvm-cxxfilt` or `c++filt` | demangles kernel names | mangled names shown |
+| an **assertions-enabled** `llc` | machine-scheduler trace (`--debug-machine-scheduler`) | Scheduler tab skipped with a note |
 
 There are no Python dependencies beyond the standard library.
 
@@ -300,6 +301,7 @@ artifacts/
     ├── correlation.json       source <-> LLVM IR <-> GCN line mapping (all directions)
     ├── resources.json         VGPR/SGPR/LDS/spills + occupancy per kernel
     ├── mca.json               parsed MCA summary
+    ├── scheduler.json         machine-scheduler SU-DAG + final schedule (--debug-machine-scheduler)
     ├── run.json               backend, flags, timestamp, IR levels
     ├── raw_pass_dump.txt      verbatim -print-after-all stderr
     └── compile_log.txt        the compile commands and their output
@@ -353,6 +355,8 @@ run without recompiling, or if you care about the functions that
 --no-mca --no-disasm --no-passes --no-viewer
 --max-dump-mb 512        cap the streamed pass dump
 --timeout 900            per-compile timeout
+--debug-machine-scheduler  add the Scheduler tab (needs an assertions llc)
+--sched-llc PATH         the assertions llc to use for the above
 ```
 
 `--module-scope` is worth knowing about: without it LLVM prints each pass at
@@ -390,6 +394,45 @@ MCA tab shows a **region selector** to switch between them (the first is shown
 by default).  Nested markers work (they use a stack).  The markers have zero
 runtime cost — they emit only an assembly comment.
 
+### Machine-scheduler view (`--debug-machine-scheduler`)
+
+The MCA tab tells you *how many* cycles the mainloop costs; the **Scheduler**
+tab tells you *why* the instructions ended up in that order.  With
+`--debug-machine-scheduler`, claudebolt re-runs LLVM's machine scheduler over
+the collected `stage_final.ll` and captures its `-debug-only=machine-scheduler`
+trace: for every basic block inside the `# LLVM-MCA-BEGIN/-END` span it records
+the SU (schedule-unit) dependency DAG, each node's model **latency**, **depth**
+and **height** (height is the critical-path distance to the region bottom — the
+nodes to watch), the register-pressure delta, and the scheduler's pick-by-pick
+decisions (which nodes were ready, the candidates it compared, and why it chose
+one). The same `# LLVM-MCA-BEGIN` markers scope this tab, so it lines up with
+MCA. Clicking a node with debug info jumps to the Correlate tab at that source
+line.
+
+This needs an **assertions-enabled** `llc`: the release ROCm `llc` is built
+without assertions and has no `-debug-only`, so it produces no trace and the tab
+is skipped with a note. Point claudebolt at a debug/assertions build one of two
+ways:
+
+```bash
+export CLAUDEBOLT_SCHED_LLC=/path/to/assertions/bin/llc   # or:
+claudebolt --source k.hip --debug-machine-scheduler --sched-llc /path/to/llc
+```
+
+Because that assertions `llc` is a *different build* from the release compiler
+that produced the shipped `stage_final.s`, the tab shows a **verification
+badge**: it re-emits the mainloop with the debug `llc` and reports how closely
+its final assembly matches the shipped one (opcode-sequence similarity). A high
+percentage means the debug scheduler is representative of what really shipped;
+a low one warns you to treat the ordering as approximate. On the reference
+kernel this is ~93%.
+
+You can also add the tab to an **already-collected** run without recompiling:
+
+```bash
+python3 -m claudebolt.scheduler artifacts/<run> --llc /path/to/assertions/llc
+```
+
 ---
 
 ## Reading the viewer
@@ -401,6 +444,7 @@ runtime cost — they emit only an assembly comment.
 | **Source** | Your source with a per-line count of the GCN instructions attributed to it. |
 | **Correlate** | Source, LLVM IR and GCN side by side, linked in every direction. Click a line in *any* pane — source, IR or GCN — and the other two highlight the lines that correspond to it (Nsight/Compiler-Explorer style). Reverse directions need the full IR/GCN, so pick a kernel on a multi-variant run. Drag the dividers to resize the panes, and use the *panes* toggles to hide any you don't need. |
 | **MCA** | Static throughput, port pressure, per-instruction cycles. When the source marks several `# LLVM-MCA-BEGIN` regions, a region selector switches between them. |
+| **Scheduler** | The LLVM machine scheduler's view of the marked mainloop: the final in-order schedule with per-node latency / depth / **height** (critical-path distance) and register-pressure deltas, the DAG dependency edges, and the pick-by-pick decision log (ready queue → candidates → choice). A *copy .dot* button exports the DAG for Graphviz. Opt-in via `--debug-machine-scheduler`. |
 | **Resources** | VGPR/AGPR/SGPR, LDS, scratch, spills and occupancy per kernel. |
 | **Pass table** | `COMPILER_PASSES.txt`, including passes whose bodies were skipped. |
 | **Compile log** | The exact commands claudebolt ran. |

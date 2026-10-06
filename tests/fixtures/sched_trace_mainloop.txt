@@ -1,0 +1,833 @@
+********** MI Scheduling **********
+_ZN4conv11conv_kernelINS_10ConvKernelINS_15Layer_3x3s1_256ENS_19Tile_CW32_KW32_KB32ENS_10TypeAccF16ELi0ENS_11WithProfileINS_11Spl_LdsPipeELb0EEELi0EEEEEvPKDF16_SA_PKfPDF16_iiiiiiifi:%bb.76 
+  From: %1223:sreg_32 = S_ADD_I32 %1774.sub0:sreg_64, %1.sub7:sgpr_256, implicit-def dead $scc, debug-location !224; include/conv_kernel.hpp:939:34 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+    To: S_CBRANCH_VCCNZ %bb.20, implicit killed $vcc_lo, debug-location !171; include/conv_kernel.hpp:1355:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+ RegionInstrs: 12
+Pressure before scheduling:
+Region live-ins: %1:000000000000F3FF %5:000000000000F000 %15:0000000000000003 %16:0000000000000003 %18:0000000000000003 %92:0000000000000003 %94:0000000000000003 %95:0000000000000003 %96:000000000000000F %159:000000000000000F %557:0000000000000003 %607:0000000000000003 %609:0000000000000003 %654:0000000000000003 %701:0000000000000003 %711:000000000000000F %775:0000000000000003 %781:0000000000000003 %786:000000000000000F %823:0000000000000003 %826:000000000000000F %851:0000000000000003 %854:000000000000000F %890:00000000000000FF %895:00000000000000FF %900:00000000000000FF %905:00000000000000FF %910:00000000000000FF %915:00000000000000FF %920:00000000000000FF %925:00000000000000FF %930:00000000000000FF %935:00000000000000FF %940:00000000000000FF %945:00000000000000FF %977:00000000000000FF %978:00000000000000FF %1099:00000000000000FF %1104:00000000000000FF %1109:00000000000000FF %1114:00000000000000FF %1119:00000000000000FF %1124:00000000000000FF %1129:00000000000000FF %1134:00000000000000FF %1139:00000000000000FF %1144:00000000000000FF %1149:00000000000000FF %1154:00000000000000FF %1315:00000000000000FF %1320:00000000000000FF %1325:00000000000000FF %1330:00000000000000FF %1335:00000000000000FF %1340:00000000000000FF %1345:00000000000000FF %1350:00000000000000FF %1355:00000000000000FF %1360:00000000000000FF %1365:00000000000000FF %1370:00000000000000FF %1687:00000000000000FF %1728:00000000000000FF %1738:00000000000000FF %1774:0000000000000003 %1848:0000000000000003 %1850:0000000000000003 %1852:0000000000000003 %1858:0000000000000003 %1960:0000000000000003 %1961:0000000000000003 %2275:00000000000000FF %2276:00000000000000FF
+Region live-in pressure:  VGPRs: 191 AGPRs: 0, SGPRs: 24, LVGPR WT: 188, LSGPR WT: 24
+Region register pressure: VGPRs: 191 AGPRs: 0, SGPRs: 27, LVGPR WT: 188, LSGPR WT: 24
+ScheduleDAGMILive::schedule starting
+GenericScheduler RegionPolicy:  ShouldTrackPressure=1 OnlyTopDown=0 OnlyBottomUp=0
+Global memory object and new barrier chain: SU(7).
+Global memory object and new barrier chain: SU(6).
+Global memory object and new barrier chain: SU(5).
+Global memory object and new barrier chain: SU(4).
+Global memory object and new barrier chain: SU(3).
+Max Pressure: SReg_32=14 
+Live In: %1774:0000000000000003 %1:000000000000F3FF 
+Live Out: %1873:0000000000000003 %426:0000000000000003 %425:0000000000000003 %1774:0000000000000003 %1:00000000000033FF 
+Live Thru: SReg_32=10 
+  UpdateRegPressure: SU(10) %1873:0000000000000003 %1229:sreg_32 = S_AND_B32 $exec_lo, %1873:sreg_32_xm0_xexec, implicit-def dead $scc, debug-location !171; include/conv_kernel.hpp:1355:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+                     to SReg_32 -1
+  UpdateRegPressure: SU(2) %425:0000000000000003 %426:sreg_32 = S_SUB_I32 %425:sreg_32, %1774.sub0:sreg_64, implicit-def dead $scc, debug-location !226; include/conv_kernel.hpp:940:33 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+                     to SReg_32 1
+  UpdateRegPressure: SU(0) %1774:0000000000000003 %1223:sreg_32 = S_ADD_I32 %1774.sub0:sreg_64, %1.sub7:sgpr_256, implicit-def dead $scc, debug-location !224; include/conv_kernel.hpp:939:34 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+                     to SReg_32 7
+  UpdateRegPressure: SU(2) %1774:0000000000000003 %426:sreg_32 = S_SUB_I32 %425:sreg_32, %1774.sub0:sreg_64, implicit-def dead $scc, debug-location !226; include/conv_kernel.hpp:940:33 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+                     to SReg_32 -1
+  UpdateRegPressure: SU(0) %1:00000000000033FF %1223:sreg_32 = S_ADD_I32 %1774.sub0:sreg_64, %1.sub7:sgpr_256, implicit-def dead $scc, debug-location !224; include/conv_kernel.hpp:939:34 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+                     to SReg_32 -1
+Top Pressure: SReg_32=10 
+Bottom Pressure: SReg_32=14 
+VGPRCriticalLimit = 237, VGPRExcessLimit = 253, SGPRCriticalLimit = 103, SGPRExcessLimit = 103
+
+SU(0):   %1223:sreg_32 = S_ADD_I32 %1774.sub0:sreg_64, %1.sub7:sgpr_256, implicit-def dead $scc, debug-location !224; include/conv_kernel.hpp:939:34 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+  # preds left       : 0
+  # succs left       : 2
+  # rdefs left       : 0
+  Latency            : 2
+  Depth              : 0
+  Height             : 14
+  Successors:
+    SU(1): Data Latency=2 Reg=%1223
+    SU(8): Out  Latency=1
+  Pressure Diff      : SReg_32 -1
+  Single Issue       : false;
+SU(1):   %425:sreg_32 = S_MIN_I32 %1223:sreg_32, %1.sub2:sgpr_256, implicit-def dead $scc, debug-location !225; include/conv_kernel.hpp:939:27 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+  # preds left       : 1
+  # succs left       : 2
+  # rdefs left       : 0
+  Latency            : 2
+  Depth              : 2
+  Height             : 12
+  Predecessors:
+    SU(0): Data Latency=2 Reg=%1223
+  Successors:
+    SU(2): Data Latency=2 Reg=%425
+    SU(8): Out  Latency=1
+  Pressure Diff      : 
+  Single Issue       : false;
+SU(2):   %426:sreg_32 = S_SUB_I32 %425:sreg_32, %1774.sub0:sreg_64, implicit-def dead $scc, debug-location !226; include/conv_kernel.hpp:940:33 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+  # preds left       : 1
+  # succs left       : 2
+  # rdefs left       : 0
+  Latency            : 2
+  Depth              : 4
+  Height             : 10
+  Predecessors:
+    SU(1): Data Latency=2 Reg=%425
+  Successors:
+    SU(8): Data Latency=2 Reg=%426
+    SU(8): Out  Latency=1
+  Pressure Diff      : SReg_32 -1
+  Single Issue       : false;
+SU(3):   ATOMIC_FENCE 5, 2, debug-location !218; /opt/rocm/include/hip/amd_detail/amd_device_functions.h:677:5 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:693:50 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:696:3 @[ include/conv_kernel.hpp:1277:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ] ] ] ]
+  # preds left       : 0
+  # succs left       : 1
+  # rdefs left       : 0
+  Latency            : 5
+  Depth              : 0
+  Height             : 16
+  Successors:
+    SU(4): Ord  Latency=0 Barrier
+  Pressure Diff      : 
+  Single Issue       : false;
+SU(4):   S_BARRIER_SIGNAL_IMM -1, debug-location !222; /opt/rocm/include/hip/amd_detail/amd_device_functions.h:678:5 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:693:50 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:696:3 @[ include/conv_kernel.hpp:1277:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ] ] ] ]
+  # preds left       : 1
+  # succs left       : 1
+  # rdefs left       : 0
+  Latency            : 2000
+  Depth              : 0
+  Height             : 16
+  Predecessors:
+    SU(3): Ord  Latency=0 Barrier
+  Successors:
+    SU(5): Ord  Latency=16 Barrier
+  Pressure Diff      : 
+  Single Issue       : false;
+SU(5):   S_BARRIER_WAIT -1, debug-location !222; /opt/rocm/include/hip/amd_detail/amd_device_functions.h:678:5 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:693:50 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:696:3 @[ include/conv_kernel.hpp:1277:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ] ] ] ]
+  # preds left       : 1
+  # succs left       : 1
+  # rdefs left       : 0
+  Latency            : 2000
+  Depth              : 16
+  Height             : 0
+  Predecessors:
+    SU(4): Ord  Latency=16 Barrier
+  Successors:
+    SU(6): Ord  Latency=0 Barrier
+  Pressure Diff      : 
+  Single Issue       : false;
+SU(6):   ATOMIC_FENCE 4, 2, debug-location !223; /opt/rocm/include/hip/amd_detail/amd_device_functions.h:679:5 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:693:50 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:696:3 @[ include/conv_kernel.hpp:1277:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ] ] ] ]
+  # preds left       : 1
+  # succs left       : 1
+  # rdefs left       : 0
+  Latency            : 5
+  Depth              : 16
+  Height             : 0
+  Predecessors:
+    SU(5): Ord  Latency=0 Barrier
+  Successors:
+    SU(7): Ord  Latency=0 Barrier
+  Pressure Diff      : 
+  Single Issue       : false;
+SU(7):   INLINEASM &"# LLVM-MCA-BEGIN mainloop_ldspipe" [sideeffect] [isconvergent] [attdialect], !228, debug-location !227; include/conv_kernel.hpp:1354:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+  # preds left       : 1
+  # succs left       : 0
+  # rdefs left       : 0
+  Latency            : 1
+  Depth              : 16
+  Height             : 0
+  Predecessors:
+    SU(6): Ord  Latency=0 Barrier
+  Pressure Diff      : 
+  Single Issue       : false;
+SU(8):   S_CMP_GT_I32 %426:sreg_32, 0, implicit-def $scc, debug-location !196; include/conv_kernel.hpp:1355:33 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+  # preds left       : 4
+  # succs left       : 2
+  # rdefs left       : 0
+  Latency            : 2
+  Depth              : 6
+  Height             : 8
+  Predecessors:
+    SU(2): Data Latency=2 Reg=%426
+    SU(2): Out  Latency=1
+    SU(1): Out  Latency=1
+    SU(0): Out  Latency=1
+  Successors:
+    SU(10): Out  Latency=1
+    SU(9): Data Latency=2 Reg=$scc
+  Pressure Diff      : 
+  Single Issue       : false;
+SU(9):   %1873:sreg_32_xm0_xexec = S_CSELECT_B32 -1, 0, implicit $scc, debug-location !196; include/conv_kernel.hpp:1355:33 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+  # preds left       : 1
+  # succs left       : 2
+  # rdefs left       : 0
+  Latency            : 2
+  Depth              : 8
+  Height             : 6
+  Predecessors:
+    SU(8): Data Latency=2 Reg=$scc
+  Successors:
+    SU(10): Data Latency=2 Reg=%1873
+    SU(10): Anti Latency=0
+  Pressure Diff      : SReg_32 -1
+  Single Issue       : false;
+SU(10):   %1229:sreg_32 = S_AND_B32 $exec_lo, %1873:sreg_32_xm0_xexec, implicit-def dead $scc, debug-location !171; include/conv_kernel.hpp:1355:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+  # preds left       : 3
+  # succs left       : 1
+  # rdefs left       : 0
+  Latency            : 2
+  Depth              : 10
+  Height             : 4
+  Predecessors:
+    SU(9): Data Latency=2 Reg=%1873
+    SU(9): Anti Latency=0
+    SU(8): Out  Latency=1
+  Successors:
+    SU(11): Data Latency=2 Reg=%1229
+  Pressure Diff      : SReg_32 -1
+  Single Issue       : false;
+SU(11):   $vcc_lo = COPY %1229:sreg_32, debug-location !171; include/conv_kernel.hpp:1355:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+  # preds left       : 1
+  # succs left       : 1
+  # rdefs left       : 0
+  Latency            : 2
+  Depth              : 12
+  Height             : 2
+  Predecessors:
+    SU(10): Data Latency=2 Reg=%1229
+  Successors:
+    ExitSU: Ord  Latency=2 Artificial
+  Pressure Diff      : 
+  Single Issue       : false;
+ExitSU:   S_CBRANCH_VCCNZ %bb.20, implicit killed $vcc_lo, debug-location !171; include/conv_kernel.hpp:1355:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+  # preds left       : 1
+  # succs left       : 0
+  # rdefs left       : 0
+  Latency            : 0
+  Depth              : 14
+  Height             : 0
+  Predecessors:
+    SU(11): Ord  Latency=2 Artificial
+  Move SU(0) into Available Q
+  Move SU(3) into Available Q
+  Move SU(7) into Available Q
+  Move SU(11) into Available Q
+Critical Path(GS-RR ): 16
+** ScheduleDAGMILive::schedule picking next node
+Queue BotQ.P: 
+Queue BotQ.A: 7 11 
+Queue TopQ.P: 
+Queue TopQ.A: 0 3 
+  TopQ.A + Remain MOps: 12
+BotQ.A RemLatency SU(7) 16c
+  BotQ.A + Remain MOps: 12
+TopQ.A RemLatency SU(3) 16c
+Picking from Bot:
+Available Q:
+Prefer:		SU(7):   INLINEASM &"# LLVM-MCA-BEGIN mainloop_ldspipe" [sideeffect] [isconvergent] [attdialect], !228, debug-location !227; include/conv_kernel.hpp:1354:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Reason:		  Cand SU(7) FIRST                              
+Prefer:		SU(11):   $vcc_lo = COPY %1229:sreg_32, debug-location !171; include/conv_kernel.hpp:1355:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Not:	SU(7):   INLINEASM &"# LLVM-MCA-BEGIN mainloop_ldspipe" [sideeffect] [isconvergent] [attdialect], !228, debug-location !227; include/conv_kernel.hpp:1354:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Reason:		  Cand SU(11) PHYS-REG                           
+Pending Q:
+Picking from Top:
+Available Q:
+Prefer:		SU(0):   %1223:sreg_32 = S_ADD_I32 %1774.sub0:sreg_64, %1.sub7:sgpr_256, implicit-def dead $scc, debug-location !224; include/conv_kernel.hpp:939:34 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Reason:		  Cand SU(0) FIRST                              
+Prefer:		SU(0):   %1223:sreg_32 = S_ADD_I32 %1774.sub0:sreg_64, %1.sub7:sgpr_256, implicit-def dead $scc, debug-location !224; include/conv_kernel.hpp:939:34 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Not:	SU(3):   ATOMIC_FENCE 5, 2, debug-location !218; /opt/rocm/include/hip/amd_detail/amd_device_functions.h:677:5 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:693:50 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:696:3 @[ include/conv_kernel.hpp:1277:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ] ] ] ]
+Reason:		  Cand SU(0) FIRST                              
+Pending Q:
+Top Cand:   Cand SU(0) FIRST                              
+Bot Cand:   Cand SU(11) PHYS-REG                           
+Picking:   Cand SU(11) PHYS-REG                           
+Scheduling SU(11) $vcc_lo = COPY %1229:sreg_32, debug-location !171; include/conv_kernel.hpp:1355:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Bottom Pressure: SReg_32=14 
+  UpdateRegPressure: SU(11) %1229:0000000000000003 $vcc_lo = COPY %1229:sreg_32, debug-location !171; include/conv_kernel.hpp:1355:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+                     to SReg_32 -1
+  Ready @2c
+  *** Stall until: 2
+  HWRC +1x1u
+  HWSALU +1x1u
+  BotQ.A TopLatency SU(11) 12c
+  BotQ.A BotLatency SU(11) 2c
+Cycle: 2 BotQ.A
+  *** Max MOps 1 at cycle 2
+Cycle: 3 BotQ.A
+BotQ.A @3c
+  Retired: 1
+  Executed: 3c
+  Critical: 1c, 1 MOps
+  ExpectedLatency: 2c
+  - Latency limited.
+  Move SU(10) into Available Q
+** ScheduleDAGMILive::schedule picking next node
+Queue BotQ.P: 
+Queue BotQ.A: 7 10 
+Queue TopQ.P: 
+Queue TopQ.A: 0 3 
+  TopQ.A + Remain MOps: 11
+BotQ.A RemLatency SU(7) 16c
+  BotQ.A RemainingLatency 16 + 3c > CritPath 16
+  BotQ.A + Remain MOps: 12
+TopQ.A RemLatency SU(3) 16c
+Picking from Bot:
+Available Q:
+Prefer:		SU(7):   INLINEASM &"# LLVM-MCA-BEGIN mainloop_ldspipe" [sideeffect] [isconvergent] [attdialect], !228, debug-location !227; include/conv_kernel.hpp:1354:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Reason:		  Cand SU(7) FIRST                              
+Prefer:		SU(7):   INLINEASM &"# LLVM-MCA-BEGIN mainloop_ldspipe" [sideeffect] [isconvergent] [attdialect], !228, debug-location !227; include/conv_kernel.hpp:1354:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Not:	SU(10):   %1229:sreg_32 = S_AND_B32 $exec_lo, %1873:sreg_32_xm0_xexec, implicit-def dead $scc, debug-location !171; include/conv_kernel.hpp:1355:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Reason:		  Cand SU(7) STALL                              
+Pending Q:
+Picking from Top:
+  Cand SU(0) FIRST                              
+Top Cand:   Cand SU(0) FIRST                              
+Bot Cand:   Cand SU(7) STALL                              
+Picking:   Cand SU(7) STALL                              
+Scheduling SU(7) INLINEASM &"# LLVM-MCA-BEGIN mainloop_ldspipe" [sideeffect] [isconvergent] [attdialect], !228, debug-location !227; include/conv_kernel.hpp:1354:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Bottom Pressure: SReg_32=14 
+  Ready @3c
+  BotQ.A TopLatency SU(7) 16c
+  *** Max MOps 1 at cycle 3
+Cycle: 4 BotQ.A
+BotQ.A @4c
+  Retired: 2
+  Executed: 4c
+  Critical: 2c, 2 MOps
+  ExpectedLatency: 2c
+  - Latency limited.
+  Move SU(6) into Available Q
+** ScheduleDAGMILive::schedule picking next node
+Queue BotQ.P: 
+Queue BotQ.A: 10 6 
+Queue TopQ.P: 
+Queue TopQ.A: 0 3 
+  TopQ.A + Remain MOps: 10
+BotQ.A RemLatency SU(6) 16c
+  BotQ.A RemainingLatency 16 + 4c > CritPath 16
+  BotQ.A + Remain MOps: 12
+TopQ.A RemLatency SU(3) 16c
+Picking from Bot:
+Available Q:
+Prefer:		SU(10):   %1229:sreg_32 = S_AND_B32 $exec_lo, %1873:sreg_32_xm0_xexec, implicit-def dead $scc, debug-location !171; include/conv_kernel.hpp:1355:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Reason:		  Cand SU(10) FIRST                              
+Prefer:		SU(6):   ATOMIC_FENCE 4, 2, debug-location !223; /opt/rocm/include/hip/amd_detail/amd_device_functions.h:679:5 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:693:50 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:696:3 @[ include/conv_kernel.hpp:1277:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ] ] ] ]
+Not:	SU(10):   %1229:sreg_32 = S_AND_B32 $exec_lo, %1873:sreg_32_xm0_xexec, implicit-def dead $scc, debug-location !171; include/conv_kernel.hpp:1355:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Reason:		  Cand SU(6) BOT-PATH                  16 cycles 
+Pending Q:
+Picking from Top:
+  Cand SU(0) FIRST                              
+Top Cand:   Cand SU(0) FIRST                              
+Bot Cand:   Cand SU(6) BOT-PATH                  16 cycles 
+Picking:   Cand SU(6) BOT-PATH                  16 cycles 
+Scheduling SU(6) ATOMIC_FENCE 4, 2, debug-location !223; /opt/rocm/include/hip/amd_detail/amd_device_functions.h:679:5 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:693:50 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:696:3 @[ include/conv_kernel.hpp:1277:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ] ] ] ]
+Bottom Pressure: SReg_32=14 
+  Ready @4c
+  HWRC +1x1u
+  HWVALU +1x1u
+  BotQ.A TopLatency SU(6) 16c
+  *** Max MOps 1 at cycle 4
+Cycle: 5 BotQ.A
+BotQ.A @5c
+  Retired: 3
+  Executed: 5c
+  Critical: 3c, 3 MOps
+  ExpectedLatency: 2c
+  - Latency limited.
+  Move SU(5) into Available Q
+** ScheduleDAGMILive::schedule picking next node
+Queue BotQ.P: 
+Queue BotQ.A: 10 5 
+Queue TopQ.P: 
+Queue TopQ.A: 0 3 
+  TopQ.A + Remain MOps: 9
+BotQ.A RemLatency SU(5) 16c
+  BotQ.A RemainingLatency 16 + 5c > CritPath 16
+  BotQ.A + Remain MOps: 12
+TopQ.A RemLatency SU(3) 16c
+Picking from Bot:
+Available Q:
+Prefer:		SU(10):   %1229:sreg_32 = S_AND_B32 $exec_lo, %1873:sreg_32_xm0_xexec, implicit-def dead $scc, debug-location !171; include/conv_kernel.hpp:1355:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Reason:		  Cand SU(10) FIRST                              
+Prefer:		SU(5):   S_BARRIER_WAIT -1, debug-location !222; /opt/rocm/include/hip/amd_detail/amd_device_functions.h:678:5 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:693:50 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:696:3 @[ include/conv_kernel.hpp:1277:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ] ] ] ]
+Not:	SU(10):   %1229:sreg_32 = S_AND_B32 $exec_lo, %1873:sreg_32_xm0_xexec, implicit-def dead $scc, debug-location !171; include/conv_kernel.hpp:1355:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Reason:		  Cand SU(5) BOT-PATH                  16 cycles 
+Pending Q:
+Picking from Top:
+  Cand SU(0) FIRST                              
+Top Cand:   Cand SU(0) FIRST                              
+Bot Cand:   Cand SU(5) BOT-PATH                  16 cycles 
+Picking:   Cand SU(5) BOT-PATH                  16 cycles 
+Scheduling SU(5) S_BARRIER_WAIT -1, debug-location !222; /opt/rocm/include/hip/amd_detail/amd_device_functions.h:678:5 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:693:50 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:696:3 @[ include/conv_kernel.hpp:1277:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ] ] ] ]
+Bottom Pressure: SReg_32=14 
+  Ready @5c
+  HWBranch +1x1u
+  BotQ.A TopLatency SU(5) 16c
+  *** Max MOps 1 at cycle 5
+Cycle: 6 BotQ.A
+BotQ.A @6c
+  Retired: 4
+  Executed: 6c
+  Critical: 4c, 4 MOps
+  ExpectedLatency: 2c
+  - Latency limited.
+  Move SU(4) into Available Q
+** ScheduleDAGMILive::schedule picking next node
+Queue BotQ.P: 
+Queue BotQ.A: 10 4 
+Queue TopQ.P: 
+Queue TopQ.A: 0 3 
+  TopQ.A + Remain MOps: 8
+BotQ.A RemLatency SU(10) 10c
+  BotQ.A RemainingLatency 15 + 6c > CritPath 16
+  BotQ.A + Remain MOps: 12
+TopQ.A RemLatency SU(3) 16c
+Picking from Bot:
+Available Q:
+Prefer:		SU(10):   %1229:sreg_32 = S_AND_B32 $exec_lo, %1873:sreg_32_xm0_xexec, implicit-def dead $scc, debug-location !171; include/conv_kernel.hpp:1355:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Reason:		  Cand SU(10) FIRST                              
+Prefer:		SU(10):   %1229:sreg_32 = S_AND_B32 $exec_lo, %1873:sreg_32_xm0_xexec, implicit-def dead $scc, debug-location !171; include/conv_kernel.hpp:1355:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Not:	SU(4):   S_BARRIER_SIGNAL_IMM -1, debug-location !222; /opt/rocm/include/hip/amd_detail/amd_device_functions.h:678:5 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:693:50 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:696:3 @[ include/conv_kernel.hpp:1277:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ] ] ] ]
+Reason:		  Cand SU(10) STALL                              
+Pending Q:
+Picking from Top:
+  Cand SU(0) FIRST                              
+Top Cand:   Cand SU(0) FIRST                              
+Bot Cand:   Cand SU(10) STALL                              
+Picking:   Cand SU(10) STALL                              
+Scheduling SU(10) %1229:sreg_32 = S_AND_B32 $exec_lo, %1873:sreg_32_xm0_xexec, implicit-def dead $scc, debug-location !171; include/conv_kernel.hpp:1355:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Bottom Pressure: SReg_32=13 
+  Ready @6c
+  HWRC +1x1u
+  HWSALU +1x1u
+  BotQ.A BotLatency SU(10) 4c
+  *** Max MOps 1 at cycle 6
+Cycle: 7 BotQ.A
+BotQ.A @7c
+  Retired: 5
+  Executed: 7c
+  Critical: 5c, 5 MOps
+  ExpectedLatency: 4c
+  - Latency limited.
+  Move SU(9) into Available Q
+** ScheduleDAGMILive::schedule picking next node
+Queue BotQ.P: 
+Queue BotQ.A: 4 9 
+Queue TopQ.P: 
+Queue TopQ.A: 0 3 
+  TopQ.A + Remain MOps: 7
+BotQ.A RemLatency SU(9) 8c
+  BotQ.A RemainingLatency 14 + 7c > CritPath 16
+  BotQ.A + Remain MOps: 12
+TopQ.A RemLatency SU(3) 16c
+Picking from Bot:
+Available Q:
+Prefer:		SU(4):   S_BARRIER_SIGNAL_IMM -1, debug-location !222; /opt/rocm/include/hip/amd_detail/amd_device_functions.h:678:5 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:693:50 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:696:3 @[ include/conv_kernel.hpp:1277:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ] ] ] ]
+Reason:		  Cand SU(4) FIRST                              
+Prefer:		SU(9):   %1873:sreg_32_xm0_xexec = S_CSELECT_B32 -1, 0, implicit $scc, debug-location !196; include/conv_kernel.hpp:1355:33 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Not:	SU(4):   S_BARRIER_SIGNAL_IMM -1, debug-location !222; /opt/rocm/include/hip/amd_detail/amd_device_functions.h:678:5 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:693:50 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:696:3 @[ include/conv_kernel.hpp:1277:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ] ] ] ]
+Reason:		  Cand SU(9) STALL                              
+Pending Q:
+Picking from Top:
+  Cand SU(0) FIRST                              
+Top Cand:   Cand SU(0) FIRST                              
+Bot Cand:   Cand SU(9) STALL                              
+Picking:   Cand SU(9) STALL                              
+Scheduling SU(9) %1873:sreg_32_xm0_xexec = S_CSELECT_B32 -1, 0, implicit $scc, debug-location !196; include/conv_kernel.hpp:1355:33 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Bottom Pressure: SReg_32=12 
+  Ready @8c
+  *** Stall until: 8
+  HWRC +1x1u
+  HWSALU +1x1u
+  BotQ.A BotLatency SU(9) 6c
+Cycle: 8 BotQ.A
+  *** Max MOps 1 at cycle 8
+Cycle: 9 BotQ.A
+BotQ.A @9c
+  Retired: 6
+  Executed: 9c
+  Critical: 6c, 6 MOps
+  ExpectedLatency: 6c
+  - Latency limited.
+  Move SU(8) into Available Q
+** ScheduleDAGMILive::schedule picking next node
+Queue BotQ.P: 
+Queue BotQ.A: 4 8 
+Queue TopQ.P: 
+Queue TopQ.A: 0 3 
+  TopQ.A + Remain MOps: 6
+BotQ.A RemLatency SU(8) 6c
+  BotQ.A RemainingLatency 12 + 9c > CritPath 16
+  BotQ.A + Remain MOps: 12
+TopQ.A RemLatency SU(3) 16c
+Picking from Bot:
+Available Q:
+Prefer:		SU(4):   S_BARRIER_SIGNAL_IMM -1, debug-location !222; /opt/rocm/include/hip/amd_detail/amd_device_functions.h:678:5 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:693:50 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:696:3 @[ include/conv_kernel.hpp:1277:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ] ] ] ]
+Reason:		  Cand SU(4) FIRST                              
+Prefer:		SU(8):   S_CMP_GT_I32 %426:sreg_32, 0, implicit-def $scc, debug-location !196; include/conv_kernel.hpp:1355:33 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Not:	SU(4):   S_BARRIER_SIGNAL_IMM -1, debug-location !222; /opt/rocm/include/hip/amd_detail/amd_device_functions.h:678:5 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:693:50 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:696:3 @[ include/conv_kernel.hpp:1277:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ] ] ] ]
+Reason:		  Cand SU(8) STALL                              
+Pending Q:
+Picking from Top:
+  Cand SU(0) FIRST                              
+Top Cand:   Cand SU(0) FIRST                              
+Bot Cand:   Cand SU(8) STALL                              
+Picking:   Cand SU(8) STALL                              
+Scheduling SU(8) S_CMP_GT_I32 %426:sreg_32, 0, implicit-def $scc, debug-location !196; include/conv_kernel.hpp:1355:33 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Bottom Pressure: SReg_32=12 
+  Ready @10c
+  *** Stall until: 10
+  HWRC +1x1u
+  HWSALU +1x1u
+  BotQ.A BotLatency SU(8) 8c
+Cycle: 10 BotQ.A
+  *** Max MOps 1 at cycle 10
+Cycle: 11 BotQ.A
+BotQ.A @11c
+  Retired: 7
+  Executed: 11c
+  Critical: 7c, 7 MOps
+  ExpectedLatency: 8c
+  - Latency limited.
+  Move SU(2) into Available Q
+** ScheduleDAGMILive::schedule picking next node
+Queue BotQ.P: 
+Queue BotQ.A: 4 2 
+Queue TopQ.P: 
+Queue TopQ.A: 0 3 
+  TopQ.A + Remain MOps: 5
+BotQ.A RemLatency SU(2) 4c
+  BotQ.A RemainingLatency 10 + 11c > CritPath 16
+  BotQ.A + Remain MOps: 12
+TopQ.A RemLatency SU(3) 16c
+Picking from Bot:
+Available Q:
+Prefer:		SU(4):   S_BARRIER_SIGNAL_IMM -1, debug-location !222; /opt/rocm/include/hip/amd_detail/amd_device_functions.h:678:5 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:693:50 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:696:3 @[ include/conv_kernel.hpp:1277:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ] ] ] ]
+Reason:		  Cand SU(4) FIRST                              
+Prefer:		SU(2):   %426:sreg_32 = S_SUB_I32 %425:sreg_32, %1774.sub0:sreg_64, implicit-def dead $scc, debug-location !226; include/conv_kernel.hpp:940:33 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Not:	SU(4):   S_BARRIER_SIGNAL_IMM -1, debug-location !222; /opt/rocm/include/hip/amd_detail/amd_device_functions.h:678:5 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:693:50 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:696:3 @[ include/conv_kernel.hpp:1277:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ] ] ] ]
+Reason:		  Cand SU(2) STALL                              
+Pending Q:
+Picking from Top:
+  Cand SU(0) FIRST                              
+Top Cand:   Cand SU(0) FIRST                              
+Bot Cand:   Cand SU(2) STALL                              
+Picking:   Cand SU(2) STALL                              
+Scheduling SU(2) %426:sreg_32 = S_SUB_I32 %425:sreg_32, %1774.sub0:sreg_64, implicit-def dead $scc, debug-location !226; include/conv_kernel.hpp:940:33 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Bottom Pressure: SReg_32=11 
+  Ready @12c
+  *** Stall until: 12
+  HWRC +1x1u
+  HWSALU +1x1u
+  BotQ.A BotLatency SU(2) 10c
+Cycle: 12 BotQ.A
+  *** Max MOps 1 at cycle 12
+Cycle: 13 BotQ.A
+BotQ.A @13c
+  Retired: 8
+  Executed: 13c
+  Critical: 8c, 8 MOps
+  ExpectedLatency: 10c
+  - Latency limited.
+  Move SU(1) into Available Q
+** ScheduleDAGMILive::schedule picking next node
+Queue BotQ.P: 
+Queue BotQ.A: 4 1 
+Queue TopQ.P: 
+Queue TopQ.A: 0 3 
+  TopQ.A + Remain MOps: 4
+BotQ.A RemLatency SU(1) 2c
+  BotQ.A RemainingLatency 8 + 13c > CritPath 16
+  BotQ.A + Remain MOps: 12
+TopQ.A RemLatency SU(3) 16c
+Picking from Bot:
+Available Q:
+Prefer:		SU(4):   S_BARRIER_SIGNAL_IMM -1, debug-location !222; /opt/rocm/include/hip/amd_detail/amd_device_functions.h:678:5 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:693:50 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:696:3 @[ include/conv_kernel.hpp:1277:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ] ] ] ]
+Reason:		  Cand SU(4) FIRST                              
+Prefer:		SU(1):   %425:sreg_32 = S_MIN_I32 %1223:sreg_32, %1.sub2:sgpr_256, implicit-def dead $scc, debug-location !225; include/conv_kernel.hpp:939:27 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Not:	SU(4):   S_BARRIER_SIGNAL_IMM -1, debug-location !222; /opt/rocm/include/hip/amd_detail/amd_device_functions.h:678:5 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:693:50 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:696:3 @[ include/conv_kernel.hpp:1277:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ] ] ] ]
+Reason:		  Cand SU(1) STALL                              
+Pending Q:
+Picking from Top:
+  Cand SU(0) FIRST                              
+Top Cand:   Cand SU(0) FIRST                              
+Bot Cand:   Cand SU(1) STALL                              
+Picking:   Cand SU(1) STALL                              
+Scheduling SU(1) %425:sreg_32 = S_MIN_I32 %1223:sreg_32, %1.sub2:sgpr_256, implicit-def dead $scc, debug-location !225; include/conv_kernel.hpp:939:27 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Bottom Pressure: SReg_32=11 
+  UpdateRegPressure: SU(1) %1223:0000000000000003 %425:sreg_32 = S_MIN_I32 %1223:sreg_32, %1.sub2:sgpr_256, implicit-def dead $scc, debug-location !225; include/conv_kernel.hpp:939:27 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+                     to SReg_32 -1
+  Ready @14c
+  *** Stall until: 14
+  HWRC +1x1u
+  HWSALU +1x1u
+  BotQ.A BotLatency SU(1) 12c
+Cycle: 14 BotQ.A
+  *** Max MOps 1 at cycle 14
+Cycle: 15 BotQ.A
+BotQ.A @15c
+  Retired: 9
+  Executed: 15c
+  Critical: 9c, 9 MOps
+  ExpectedLatency: 12c
+  - Latency limited.
+  Move SU(0) into Available Q
+** ScheduleDAGMILive::schedule picking next node
+Queue BotQ.P: 
+Queue BotQ.A: 4 0 
+Queue TopQ.P: 
+Queue TopQ.A: 0 3 
+  TopQ.A + Remain MOps: 3
+  BotQ.A RemainingLatency 6 + 15c > CritPath 16
+  BotQ.A + Remain MOps: 12
+TopQ.A RemLatency SU(3) 16c
+Picking from Bot:
+Available Q:
+Prefer:		SU(4):   S_BARRIER_SIGNAL_IMM -1, debug-location !222; /opt/rocm/include/hip/amd_detail/amd_device_functions.h:678:5 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:693:50 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:696:3 @[ include/conv_kernel.hpp:1277:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ] ] ] ]
+Reason:		  Cand SU(4) FIRST                              
+Prefer:		SU(0):   %1223:sreg_32 = S_ADD_I32 %1774.sub0:sreg_64, %1.sub7:sgpr_256, implicit-def dead $scc, debug-location !224; include/conv_kernel.hpp:939:34 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Not:	SU(4):   S_BARRIER_SIGNAL_IMM -1, debug-location !222; /opt/rocm/include/hip/amd_detail/amd_device_functions.h:678:5 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:693:50 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:696:3 @[ include/conv_kernel.hpp:1277:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ] ] ] ]
+Reason:		  Cand SU(0) STALL                              
+Pending Q:
+Picking from Top:
+  Cand SU(0) FIRST                              
+Top Cand:   Cand SU(0) FIRST                              
+Bot Cand:   Cand SU(0) STALL                              
+Picking:   Cand SU(0) STALL                              
+Scheduling SU(0) %1223:sreg_32 = S_ADD_I32 %1774.sub0:sreg_64, %1.sub7:sgpr_256, implicit-def dead $scc, debug-location !224; include/conv_kernel.hpp:939:34 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Bottom Pressure: SReg_32=10 
+  Ready @16c
+  *** Stall until: 16
+  HWRC +1x1u
+  HWSALU +1x1u
+  BotQ.A BotLatency SU(0) 14c
+Cycle: 16 BotQ.A
+  *** Max MOps 1 at cycle 16
+Cycle: 17 BotQ.A
+BotQ.A @17c
+  Retired: 10
+  Executed: 17c
+  Critical: 10c, 10 MOps
+  ExpectedLatency: 14c
+  - Latency limited.
+** ScheduleDAGMILive::schedule picking next node
+Queue BotQ.P: 
+Queue BotQ.A: 4 
+Scheduling SU(4) S_BARRIER_SIGNAL_IMM -1, debug-location !222; /opt/rocm/include/hip/amd_detail/amd_device_functions.h:678:5 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:693:50 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:696:3 @[ include/conv_kernel.hpp:1277:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ] ] ] ]
+Bottom Pressure: SReg_32=10 
+  Ready @21c
+  *** Stall until: 21
+  HWBranch +1x1u
+  BotQ.A BotLatency SU(4) 16c
+Cycle: 21 BotQ.A
+  *** Max MOps 1 at cycle 21
+Cycle: 22 BotQ.A
+BotQ.A @22c
+  Retired: 11
+  Executed: 22c
+  Critical: 11c, 11 MOps
+  ExpectedLatency: 16c
+  - Latency limited.
+  Move SU(3) into Available Q
+** ScheduleDAGMILive::schedule picking next node
+Queue BotQ.P: 
+Queue BotQ.A: 3 
+Scheduling SU(3) ATOMIC_FENCE 5, 2, debug-location !218; /opt/rocm/include/hip/amd_detail/amd_device_functions.h:677:5 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:693:50 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:696:3 @[ include/conv_kernel.hpp:1277:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ] ] ] ]
+Bottom Pressure: SReg_32=10 
+  Ready @22c
+  HWRC +1x1u
+  HWVALU +1x1u
+  *** Max MOps 1 at cycle 22
+Cycle: 23 BotQ.A
+BotQ.A @23c
+  Retired: 12
+  Executed: 23c
+  Critical: 12c, 12 MOps
+  ExpectedLatency: 16c
+  - Latency limited.
+** ScheduleDAGMILive::schedule picking next node
+*** Final schedule for %bb.76 ***
+SU(3):   ATOMIC_FENCE 5, 2, debug-location !218; /opt/rocm/include/hip/amd_detail/amd_device_functions.h:677:5 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:693:50 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:696:3 @[ include/conv_kernel.hpp:1277:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ] ] ] ]
+SU(4):   S_BARRIER_SIGNAL_IMM -1, debug-location !222; /opt/rocm/include/hip/amd_detail/amd_device_functions.h:678:5 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:693:50 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:696:3 @[ include/conv_kernel.hpp:1277:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ] ] ] ]
+SU(0):   %1223:sreg_32 = S_ADD_I32 %1774.sub0:sreg_64, %1.sub7:sgpr_256, implicit-def dead $scc, debug-location !224; include/conv_kernel.hpp:939:34 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+SU(1):   %425:sreg_32 = S_MIN_I32 %1223:sreg_32, %1.sub2:sgpr_256, implicit-def dead $scc, debug-location !225; include/conv_kernel.hpp:939:27 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+SU(2):   %426:sreg_32 = S_SUB_I32 %425:sreg_32, %1774.sub0:sreg_64, implicit-def dead $scc, debug-location !226; include/conv_kernel.hpp:940:33 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+SU(8):   S_CMP_GT_I32 %426:sreg_32, 0, implicit-def $scc, debug-location !196; include/conv_kernel.hpp:1355:33 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+SU(9):   %1873:sreg_32_xm0_xexec = S_CSELECT_B32 -1, 0, implicit $scc, debug-location !196; include/conv_kernel.hpp:1355:33 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+SU(10):   %1229:sreg_32 = S_AND_B32 $exec_lo, %1873:sreg_32_xm0_xexec, implicit-def dead $scc, debug-location !171; include/conv_kernel.hpp:1355:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+SU(5):   S_BARRIER_WAIT -1, debug-location !222; /opt/rocm/include/hip/amd_detail/amd_device_functions.h:678:5 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:693:50 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:696:3 @[ include/conv_kernel.hpp:1277:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ] ] ] ]
+SU(6):   ATOMIC_FENCE 4, 2, debug-location !223; /opt/rocm/include/hip/amd_detail/amd_device_functions.h:679:5 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:693:50 @[ /opt/rocm/include/hip/amd_detail/amd_device_functions.h:696:3 @[ include/conv_kernel.hpp:1277:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ] ] ] ]
+SU(7):   INLINEASM &"# LLVM-MCA-BEGIN mainloop_ldspipe" [sideeffect] [isconvergent] [attdialect], !228, debug-location !227; include/conv_kernel.hpp:1354:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+SU(11):   $vcc_lo = COPY %1229:sreg_32, debug-location !171; include/conv_kernel.hpp:1355:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+
+Pressure after scheduling: VGPRs: 191 AGPRs: 0, SGPRs: 27, LVGPR WT: 188, LSGPR WT: 24
+Region: 91.
+Pressure in desired limits, done.
+********** MI Scheduling **********
+_ZN4conv11conv_kernelINS_10ConvKernelINS_15Layer_3x3s1_256ENS_19Tile_CW32_KW32_KB32ENS_10TypeAccF16ELi0ENS_11WithProfileINS_11Spl_LdsPipeELb0EEELi0EEEEEvPKDF16_SA_PKfPDF16_iiiiiiifi:%bb.79 
+  From: INLINEASM &"# LLVM-MCA-END mainloop_ldspipe" [sideeffect] [isconvergent] [attdialect], !230, debug-location !229; include/conv_kernel.hpp:1357:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+    To: S_CBRANCH_VCCNZ %bb.102, implicit killed $vcc_lo, debug-location !231; include/conv_kernel.hpp:1360:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+ RegionInstrs: 3
+Pressure before scheduling:
+Region live-ins: %1:00000000000030F0 %5:000000000000F000 %16:0000000000000003 %92:0000000000000003 %94:0000000000000003 %95:0000000000000003 %96:000000000000000F %184:0000000000000003 %557:0000000000000003 %711:000000000000000F %1774:0000000000000003 %1873:0000000000000003
+Region live-in pressure:  VGPRs: 5 AGPRs: 0, SGPRs: 12, LVGPR WT: 2, LSGPR WT: 20
+Region register pressure: VGPRs: 5 AGPRs: 0, SGPRs: 13, LVGPR WT: 2, LSGPR WT: 20
+ScheduleDAGMILive::schedule starting
+GenericScheduler RegionPolicy:  ShouldTrackPressure=1 OnlyTopDown=0 OnlyBottomUp=0
+Global memory object and new barrier chain: SU(0).
+Max Pressure: SReg_32=1 
+Live In: %1873:0000000000000003 
+Live Out: 
+Live Thru: 
+Top Pressure: SReg_32=1 
+Bottom Pressure: SReg_32=1 
+VGPRCriticalLimit = 237, VGPRExcessLimit = 253, SGPRCriticalLimit = 103, SGPRExcessLimit = 103
+
+SU(0):   INLINEASM &"# LLVM-MCA-END mainloop_ldspipe" [sideeffect] [isconvergent] [attdialect], !230, debug-location !229; include/conv_kernel.hpp:1357:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+  # preds left       : 0
+  # succs left       : 0
+  # rdefs left       : 0
+  Latency            : 1
+  Depth              : 0
+  Height             : 0
+  Pressure Diff      : 
+  Single Issue       : false;
+SU(1):   %1749:sreg_32 = S_AND_B32 $exec_lo, %1873:sreg_32_xm0_xexec, implicit-def dead $scc, debug-location !231; include/conv_kernel.hpp:1360:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+  # preds left       : 0
+  # succs left       : 1
+  # rdefs left       : 0
+  Latency            : 2
+  Depth              : 0
+  Height             : 4
+  Successors:
+    SU(2): Data Latency=2 Reg=%1749
+  Pressure Diff      : 
+  Single Issue       : false;
+SU(2):   $vcc_lo = COPY %1749:sreg_32, debug-location !231; include/conv_kernel.hpp:1360:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+  # preds left       : 1
+  # succs left       : 1
+  # rdefs left       : 0
+  Latency            : 2
+  Depth              : 2
+  Height             : 2
+  Predecessors:
+    SU(1): Data Latency=2 Reg=%1749
+  Successors:
+    ExitSU: Ord  Latency=2 Artificial
+  Pressure Diff      : 
+  Single Issue       : false;
+ExitSU:   S_CBRANCH_VCCNZ %bb.102, implicit killed $vcc_lo, debug-location !231; include/conv_kernel.hpp:1360:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+  # preds left       : 1
+  # succs left       : 0
+  # rdefs left       : 0
+  Latency            : 0
+  Depth              : 4
+  Height             : 0
+  Predecessors:
+    SU(2): Ord  Latency=2 Artificial
+  Move SU(0) into Available Q
+  Move SU(1) into Available Q
+  Move SU(0) into Available Q
+  Move SU(2) into Available Q
+Critical Path(GS-RR ): 4
+** ScheduleDAGMILive::schedule picking next node
+Queue BotQ.P: 
+Queue BotQ.A: 0 2 
+Queue TopQ.P: 
+Queue TopQ.A: 0 1 
+  TopQ.A + Remain MOps: 3
+BotQ.A RemLatency SU(2) 2c
+  BotQ.A + Remain MOps: 3
+TopQ.A RemLatency SU(1) 4c
+Picking from Bot:
+Available Q:
+Prefer:		SU(0):   INLINEASM &"# LLVM-MCA-END mainloop_ldspipe" [sideeffect] [isconvergent] [attdialect], !230, debug-location !229; include/conv_kernel.hpp:1357:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Reason:		  Cand SU(0) FIRST                              
+Prefer:		SU(2):   $vcc_lo = COPY %1749:sreg_32, debug-location !231; include/conv_kernel.hpp:1360:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Not:	SU(0):   INLINEASM &"# LLVM-MCA-END mainloop_ldspipe" [sideeffect] [isconvergent] [attdialect], !230, debug-location !229; include/conv_kernel.hpp:1357:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Reason:		  Cand SU(2) PHYS-REG                           
+Pending Q:
+Picking from Top:
+Available Q:
+Prefer:		SU(0):   INLINEASM &"# LLVM-MCA-END mainloop_ldspipe" [sideeffect] [isconvergent] [attdialect], !230, debug-location !229; include/conv_kernel.hpp:1357:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Reason:		  Cand SU(0) FIRST                              
+Prefer:		SU(0):   INLINEASM &"# LLVM-MCA-END mainloop_ldspipe" [sideeffect] [isconvergent] [attdialect], !230, debug-location !229; include/conv_kernel.hpp:1357:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Not:	SU(1):   %1749:sreg_32 = S_AND_B32 $exec_lo, %1873:sreg_32_xm0_xexec, implicit-def dead $scc, debug-location !231; include/conv_kernel.hpp:1360:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Reason:		  Cand SU(0) FIRST                              
+Pending Q:
+Top Cand:   Cand SU(0) FIRST                              
+Bot Cand:   Cand SU(2) PHYS-REG                           
+Picking:   Cand SU(2) PHYS-REG                           
+Scheduling SU(2) $vcc_lo = COPY %1749:sreg_32, debug-location !231; include/conv_kernel.hpp:1360:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Bottom Pressure: SReg_32=1 
+  UpdateRegPressure: SU(2) %1749:0000000000000003 $vcc_lo = COPY %1749:sreg_32, debug-location !231; include/conv_kernel.hpp:1360:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+                     to SReg_32 -1
+  Ready @2c
+  *** Stall until: 2
+  HWRC +1x1u
+  HWSALU +1x1u
+  BotQ.A TopLatency SU(2) 2c
+  BotQ.A BotLatency SU(2) 2c
+Cycle: 2 BotQ.A
+  *** Max MOps 1 at cycle 2
+Cycle: 3 BotQ.A
+BotQ.A @3c
+  Retired: 1
+  Executed: 3c
+  Critical: 1c, 1 MOps
+  ExpectedLatency: 2c
+  - Latency limited.
+  Move SU(1) into Available Q
+** ScheduleDAGMILive::schedule picking next node
+Queue BotQ.P: 
+Queue BotQ.A: 0 1 
+Queue TopQ.P: 
+Queue TopQ.A: 0 1 
+  TopQ.A + Remain MOps: 2
+  BotQ.A + Remain MOps: 3
+TopQ.A RemLatency SU(1) 4c
+Picking from Bot:
+Available Q:
+Prefer:		SU(0):   INLINEASM &"# LLVM-MCA-END mainloop_ldspipe" [sideeffect] [isconvergent] [attdialect], !230, debug-location !229; include/conv_kernel.hpp:1357:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Reason:		  Cand SU(0) FIRST                              
+Prefer:		SU(0):   INLINEASM &"# LLVM-MCA-END mainloop_ldspipe" [sideeffect] [isconvergent] [attdialect], !230, debug-location !229; include/conv_kernel.hpp:1357:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Not:	SU(1):   %1749:sreg_32 = S_AND_B32 $exec_lo, %1873:sreg_32_xm0_xexec, implicit-def dead $scc, debug-location !231; include/conv_kernel.hpp:1360:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Reason:		  Cand SU(0) STALL                              
+Pending Q:
+Picking from Top:
+  Cand SU(0) FIRST                              
+Top Cand:   Cand SU(0) FIRST                              
+Bot Cand:   Cand SU(0) STALL                              
+Picking:   Cand SU(0) STALL                              
+Scheduling SU(0) INLINEASM &"# LLVM-MCA-END mainloop_ldspipe" [sideeffect] [isconvergent] [attdialect], !230, debug-location !229; include/conv_kernel.hpp:1357:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Bottom Pressure: SReg_32=1 
+  Ready @3c
+  *** Max MOps 1 at cycle 3
+Cycle: 4 BotQ.A
+BotQ.A @4c
+  Retired: 2
+  Executed: 4c
+  Critical: 2c, 2 MOps
+  ExpectedLatency: 2c
+  - Latency limited.
+** ScheduleDAGMILive::schedule picking next node
+Queue BotQ.P: 
+Queue BotQ.A: 1 
+Scheduling SU(1) %1749:sreg_32 = S_AND_B32 $exec_lo, %1873:sreg_32_xm0_xexec, implicit-def dead $scc, debug-location !231; include/conv_kernel.hpp:1360:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+Bottom Pressure: SReg_32=1 
+  UpdateRegPressure: SU(1) %1873:0000000000000003 %1749:sreg_32 = S_AND_B32 $exec_lo, %1873:sreg_32_xm0_xexec, implicit-def dead $scc, debug-location !231; include/conv_kernel.hpp:1360:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+                     to SReg_32 -1
+  Ready @4c
+  HWRC +1x1u
+  HWSALU +1x1u
+  BotQ.A BotLatency SU(1) 4c
+  *** Max MOps 1 at cycle 4
+Cycle: 5 BotQ.A
+BotQ.A @5c
+  Retired: 3
+  Executed: 5c
+  Critical: 3c, 3 MOps
+  ExpectedLatency: 4c
+  - Latency limited.
+** ScheduleDAGMILive::schedule picking next node
+*** Final schedule for %bb.79 ***
+SU(1):   %1749:sreg_32 = S_AND_B32 $exec_lo, %1873:sreg_32_xm0_xexec, implicit-def dead $scc, debug-location !231; include/conv_kernel.hpp:1360:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+SU(0):   INLINEASM &"# LLVM-MCA-END mainloop_ldspipe" [sideeffect] [isconvergent] [attdialect], !230, debug-location !229; include/conv_kernel.hpp:1357:9 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+SU(2):   $vcc_lo = COPY %1749:sreg_32, debug-location !231; include/conv_kernel.hpp:1360:13 @[ include/conv_kernel.hpp:539:13 @[ include/conv_kernel.hpp:1586:5 ] ]
+
+Pressure after scheduling: VGPRs: 5 AGPRs: 0, SGPRs: 13, LVGPR WT: 2, LSGPR WT: 20
+Region: 94.
+Pressure in desired limits, done.

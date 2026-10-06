@@ -214,6 +214,17 @@ def build_model(run_dir: Path, embed_budget: int = DEFAULT_EMBED_BUDGET) -> dict
         except json.JSONDecodeError:
             mca = None
 
+    # The machine-scheduler trace (opt-in, needs an assertions llc) is written
+    # by scheduler.py; the tab simply renders it, so the viewer stays toolchain-
+    # free.  It carries its own src_index for the click-to-Correlate pivot.
+    scheduler = None
+    sched_path = run_dir / "scheduler.json"
+    if sched_path.is_file():
+        try:
+            scheduler = json.loads(sched_path.read_text())
+        except json.JSONDecodeError:
+            scheduler = None
+
     passes_txt = ""
     p = run_dir / "COMPILER_PASSES.txt"
     if p.is_file():
@@ -272,6 +283,7 @@ def build_model(run_dir: Path, embed_budget: int = DEFAULT_EMBED_BUDGET) -> dict
         "variants": variants,
         "resources": resources,
         "mca": mca,
+        "scheduler": scheduler,
         "sources": sources,
         "correlation": correlation,
         "correlation_url": corr_url,
@@ -455,6 +467,50 @@ border:1px solid var(--border);border-radius:4px;font:inherit;font-size:11px}
 border-radius:3px;padding:2px 7px;cursor:pointer;font:inherit;font-size:10px}
 .pane-search button:hover{background:var(--hover)}
 ::highlight(pane-find){background:rgba(249,226,175,.35);color:inherit}
+/* ---- Scheduler tab ---- */
+.sched-banner{display:flex;flex-wrap:wrap;gap:16px;padding:8px 16px;background:var(--bg2);
+border-bottom:1px solid var(--border);font-size:11px;align-items:center}
+.sched-ratio{font-weight:bold}
+.sched-ratio.good{color:var(--green)}.sched-ratio.mid{color:var(--yellow)}
+.sched-ratio.bad{color:var(--red)}
+.sched-actions{margin-left:auto;display:flex;gap:8px}
+.sched-actions button{background:transparent;border:1px solid var(--border);color:var(--fg2);
+border-radius:4px;padding:3px 10px;cursor:pointer;font:inherit;font-size:11px}
+.sched-actions button:hover{background:var(--hover);color:var(--fg)}
+.sched-cols{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--border);
+height:calc(100vh - 210px)}
+.sched-col{background:var(--bg);display:flex;flex-direction:column;min-width:0;overflow:hidden}
+.sched-col h3{margin:0;padding:6px 12px;font-size:11px;font-weight:normal;color:var(--blue);
+background:var(--bg2);border-bottom:1px solid var(--border)}
+.sched-col .body{flex:1;overflow:auto}
+table.sched{border-collapse:collapse;font-size:11px;width:100%}
+table.sched th,table.sched td{padding:2px 8px;white-space:nowrap;text-align:right;
+font-variant-numeric:tabular-nums;border-bottom:1px solid rgba(69,71,90,.4)}
+table.sched thead th{position:sticky;top:0;background:var(--bg2);color:var(--fg2);z-index:1}
+table.sched td.op,table.sched th.op{text-align:left;color:var(--fg)}
+table.sched td.mi{text-align:left;color:var(--fg2);max-width:44ch;overflow:hidden;
+text-overflow:ellipsis}
+table.sched td.crit{color:var(--peach)}
+table.sched tr.su:hover td{background:var(--hover)}
+table.sched tr.su.hascorr{cursor:pointer}
+table.sched tr.su.hascorr td.op{color:var(--blue);text-decoration:underline dotted}
+table.sched tr.su.selrow td{background:rgba(137,180,250,.16);box-shadow:inset 2px 0 0 var(--blue)}
+table.sched tr.su.marker td{color:var(--mauve);font-style:italic}
+.sched-dot{white-space:pre;font-size:11px;padding:8px 12px;line-height:1.4}
+.sched-dot .a{color:var(--blue)}.sched-dot .l{color:var(--muted)}
+.sched-graph-bar{padding:6px 10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:11px}
+.sched-graph-bar button.on{font-weight:bold;border-color:var(--blue)}
+.sched-svg{overflow:auto;background:var(--bg);border-top:1px solid var(--border)}
+.sched-svg svg{display:block}
+.dec{border-bottom:1px solid rgba(69,71,90,.4);padding:5px 12px;font-size:11px}
+.dec .step{color:var(--muted)}
+.dec .pick{color:var(--green)}
+.dec .cand{color:var(--fg2)}
+.dec .cand .why{color:var(--peach)}
+.dec .rq{color:var(--muted)}
+.sched-info{padding:7px 16px;background:var(--bg2);border-bottom:1px solid var(--border);
+font-size:11px;color:var(--fg)}
+.sched-info .muted{color:var(--muted)}
 """
 
 _JS = r"""
@@ -1506,6 +1562,343 @@ function renderResources(){
      </table>`;
 }
 
+// ------------------------------------------------------------- scheduler tab
+// Renders scheduler.json: the LLVM machine scheduler's SU-DAG for the
+// MCA-marked mainloop, the final in-order schedule with per-SU latency / depth
+// / height (critical-path metrics), the pick-by-pick decision log, and a
+// Graphviz export.  Data is produced offline by scheduler.py against an
+// assertions llc; the viewer only draws it.
+let schedK = 0, schedR = 0, schedRight = "edges", schedSel = null;
+
+function schedRegion(){
+  const s = M.scheduler;
+  if (!s || !s.kernels || !s.kernels.length) return null;
+  const k = s.kernels[Math.min(schedK, s.kernels.length - 1)];
+  if (!k.regions.length) return null;
+  return {k, r: k.regions[Math.min(schedR, k.regions.length - 1)]};
+}
+
+function schedOrder(r){
+  const byId = new Map(r.sus.map(su => [su.id, su]));
+  const order = (r.schedule && r.schedule.length) ? r.schedule : r.sus.map(su => su.id);
+  return order.map(id => byId.get(id)).filter(Boolean);
+}
+
+// A Graphviz digraph of the region DAG: nodes labelled with opcode+latency,
+// edges labelled with dependency kind/latency (dashed if artificial).  Paste
+// into `dot -Tsvg` for a real picture — too heavy to lay out in-browser.
+function schedDot(k, r){
+  const byId = new Map(r.sus.map(su => [su.id, su]));
+  let out = `digraph "bb.${r.bb}" {\n  rankdir=TB; node [shape=box,fontname="monospace"];\n`;
+  for (const su of r.sus){
+    const lbl = `SU${su.id}\\n${su.opcode||'?'}\\nlat=${su.latency??'?'} h=${su.height??'?'}`;
+    out += `  ${su.id} [label="${lbl}"];\n`;
+  }
+  for (const e of r.edges){
+    if (!byId.has(e.src) || !byId.has(e.dst)) continue;
+    const style = e.artificial ? ",style=dashed" : "";
+    out += `  ${e.src} -> ${e.dst} [label="${e.kind}/${e.latency}"${style}];\n`;
+  }
+  return out + "}\n";
+}
+
+function copySchedDot(){
+  const rg = schedRegion();
+  if (!rg) return;
+  const dot = schedDot(rg.k, rg.r);
+  const done = () => { const b = $("schedDotBtn"); if (b){ b.textContent = "copied \u2713";
+    setTimeout(() => b.textContent = "copy .dot", 1200); } };
+  if (navigator.clipboard && navigator.clipboard.writeText)
+    navigator.clipboard.writeText(dot).then(done, () => schedShowDot(dot));
+  else schedShowDot(dot);
+}
+function schedShowDot(dot){
+  const w = window.open("", "_blank");
+  if (w){ w.document.write("<pre>" + esc(dot) + "</pre>"); w.document.close(); }
+}
+
+// ---- inline SVG rendering of the region DAG (no graphviz needed) ----------
+// Two layouts over the same nodes/edges:
+//   "sched": y = position in the FINAL schedule (same order as the table on
+//            the left), x = instruction-class swimlane. Dependency edges are
+//            drawn as curves; this is "the DAG edges on top of the schedule".
+//   "dag":   classic layered DAG, layer = SU depth, x = schedule order within
+//            the layer.
+// Edge colour encodes the kind (Data / Out+Anti / Ord), dashed = artificial,
+// stroke width grows with latency. Click a node to select it (+ highlight its
+// edges); "save SVG"/"save PNG" export the picture.
+let schedGraphMode = "sched";
+const SCHED_LANES = ["WMMA", "LDS", "VMEM", "VALU", "SALU", "other"];
+function schedClass(op){
+  op = op || "";
+  if (/^V_WMMA|^V_SWMMAC|^V_MFMA/.test(op)) return "WMMA";
+  if (/^DS_/.test(op) || /^BUNDLE/.test(op)) return "LDS";
+  if (/^(GLOBAL|BUFFER|FLAT|SCRATCH)_/.test(op)) return "VMEM";
+  if (/^V_/.test(op)) return "VALU";
+  if (/^S_/.test(op)) return "SALU";
+  return "other";
+}
+// Palette: Okabe–Ito (colour-blind safe) on the viewer's Catppuccin-Mocha dark
+// theme; hex constants rather than CSS vars so a saved SVG/PNG looks the same.
+const SCHED_BG = "#1e1e2e", SCHED_LANE = ["#181825", "#313244"], SCHED_FG = "#cdd6f4", SCHED_MUTED = "#a6adc8";
+const SCHED_COLORS = {WMMA:"#d55e00", LDS:"#56b4e9", VMEM:"#cc79a7", VALU:"#f0e442", SALU:"#009e73", other:"#9399b2"};
+const SCHED_TEXT   = {WMMA:"#ffffff", LDS:"#11111b", VMEM:"#11111b", VALU:"#11111b", SALU:"#ffffff", other:"#11111b"};
+// edge kinds differ in colour AND dash so they stay distinguishable without colour
+const SCHED_EDGE = {Data:["#56b4e9", ""], Out:["#e69f00", "3 3"], Anti:["#e69f00", "3 3"], Ord:["#9399b2", "1 3"]};
+const SCHED_SEL = "#f0e442";
+function schedEdgeStyle(e){
+  const [col, dash] = SCHED_EDGE[e.kind] || SCHED_EDGE.Ord;
+  return [col, e.artificial ? "7 3" : dash];
+}
+function schedSvg(r, mode){
+  const order = schedOrder(r);
+  if (!order.length) return "";
+  const pos = new Map(order.map((su, i) => [su.id, i]));
+  const byId = new Map(r.sus.map(su => [su.id, su]));
+  const rowH = 18, laneW = 150, pad = 40, labW = 230;
+  let W, H, xy;
+  if (mode === "sched"){
+    W = pad + SCHED_LANES.length * laneW + labW; H = pad + order.length * rowH + pad;
+    xy = su => [pad + SCHED_LANES.indexOf(schedClass(su.opcode)) * laneW + laneW / 2, pad + pos.get(su.id) * rowH + rowH / 2];
+  } else {
+    const layers = new Map();
+    for (const su of order){ const d = su.depth ?? 0; if (!layers.has(d)) layers.set(d, []); layers.get(d).push(su); }
+    const ds = [...layers.keys()].sort((a, b) => a - b);
+    const maxW = Math.max(...ds.map(d => layers.get(d).length));
+    const colW = 120, rowG = 70;
+    W = pad * 2 + Math.max(maxW, 1) * colW; H = pad * 2 + ds.length * rowG;
+    xy = su => { const d = su.depth ?? 0, L = layers.get(d); const i = L.indexOf(su);
+      return [pad + (W - 2 * pad) * (i + 0.5) / L.length, pad + ds.indexOf(d) * rowG + rowG / 2]; };
+  }
+  const sel = schedSel;
+  let s = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="monospace" font-size="10">` +
+    `<rect width="100%" height="100%" fill="${SCHED_BG}"/>` +
+    `<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">` +
+    `<path d="M0,0 L10,5 L0,10 z" fill="${SCHED_MUTED}"/></marker></defs>`;
+  if (mode === "sched"){
+    SCHED_LANES.forEach((l, i) => { const x = pad + i * laneW;
+      s += `<rect x="${x}" y="${pad - 14}" width="${laneW}" height="${H - pad - 20}" fill="${SCHED_LANE[i % 2]}"/>` +
+           `<text x="${x + laneW / 2}" y="${pad - 18}" text-anchor="middle" fill="${SCHED_COLORS[l]}" font-weight="bold">${l}</text>`; });
+  }
+  // edges first (under the nodes)
+  for (const e of r.edges){
+    const a = byId.get(e.src), b = byId.get(e.dst); if (!a || !b) continue;
+    const [x1, y1] = xy(a), [x2, y2] = xy(b);
+    const hot = sel != null && (e.src === sel || e.dst === sel);
+    const w = hot ? 2.5 : Math.min(3, 0.6 + (e.latency || 0) / 10);
+    const [ecol, edash] = schedEdgeStyle(e);
+    const dash = edash ? ` stroke-dasharray="${edash}"` : "";
+    const op = sel != null && !hot ? 0.12 : (e.kind === "Data" ? 0.8 : 0.5);
+    const dx = mode === "sched" ? Math.max(40, Math.abs(y2 - y1) / 2) : 0;
+    const d = mode === "sched"
+      ? `M${x1},${y1} C${x1 + dx},${y1} ${x2 + dx},${y2} ${x2},${y2}`
+      : `M${x1},${y1} C${x1},${(y1 + y2) / 2} ${x2},${(y1 + y2) / 2} ${x2},${y2}`;
+    s += `<path d="${d}" fill="none" stroke="${hot ? SCHED_SEL : ecol}" stroke-width="${w}" opacity="${op}"${dash} marker-end="url(#arr)">` +
+         `<title>SU${e.src} \u2192 SU${e.dst}  ${esc(e.kind)} lat=${e.latency}${e.reg ? ' ' + esc(e.reg) : ''}${e.artificial ? ' (artificial)' : ''}</title></path>`;
+  }
+  for (const su of order){
+    const [x, y] = xy(su), c = schedClass(su.opcode), hot = sel === su.id;
+    const w = mode === "sched" ? 120 : 100;
+    s += `<g class="nd" data-su="${su.id}" style="cursor:pointer">` +
+      `<rect x="${x - w / 2}" y="${y - 7}" width="${w}" height="14" rx="${c === 'LDS' || c === 'VMEM' ? 7 : 2}" fill="${SCHED_COLORS[c]}" fill-opacity="${hot ? 1 : 0.9}" stroke="${hot ? SCHED_SEL : SCHED_BG}" stroke-width="${hot ? 2.5 : 1}"/>` +
+      `<text x="${x}" y="${y + 3.5}" text-anchor="middle" fill="${SCHED_TEXT[c]}">` +
+      `${esc((su.opcode || '?').replace(/_e(32|64)$|_gfx\d+$|_twoaddr$/, '').slice(0, 17))}</text>` +
+      `<title>#${pos.get(su.id)} SU${su.id} ${esc(su.opcode || '')}\nlat=${su.latency} depth=${su.depth} height=${su.height}\n${esc(su.mi || '')}${su.src ? '\n' + esc(su.src) : ''}</title></g>`;
+    if (mode === "sched")
+      s += `<text x="${pad + SCHED_LANES.length * laneW + 6}" y="${y + 3.5}" fill="${SCHED_MUTED}">#${pos.get(su.id)} SU${su.id} lat${su.latency ?? '?'} h${su.height ?? '?'}</text>`;
+  }
+  return s + `</svg>`;
+}
+function schedGraphView(r){
+  const bar = `<div class="sched-graph-bar">` +
+    `<button id="schedGmSched" class="${schedGraphMode==='sched'?'on':''}">schedule + edges</button>` +
+    `<button id="schedGmDag" class="${schedGraphMode==='dag'?'on':''}">layered DAG</button>` +
+    `<button id="schedSvgSave">save SVG</button><button id="schedPngSave">save PNG</button>` +
+    `<span class="muted">edges: <span style="color:#56b4e9">\u2500\u2500 Data</span> \u00b7 ` +
+    `<span style="color:#e69f00">\u254c\u254c Out/Anti</span> \u00b7 <span style="color:#9399b2">\u2504\u2504 Ord</span> \u00b7 ` +
+    `long-dash = artificial; width ~ latency; <span style="color:#f0e442">yellow</span> = selected</span></div>`;
+  return bar + `<div class="sched-svg" id="schedSvgBox">${schedSvg(r, schedGraphMode)}</div>`;
+}
+function schedSaveSvg(asPng){
+  const box = $("schedSvgBox"); if (!box) return;
+  const svgEl = box.querySelector("svg"); if (!svgEl) return;
+  const rg = schedRegion(); const base = `sched_bb${rg ? rg.r.bb : 'x'}_${schedGraphMode}`;
+  const xml = new XMLSerializer().serializeToString(svgEl);
+  const dl = (href, name) => { const a = document.createElement("a"); a.href = href; a.download = name; document.body.appendChild(a); a.click(); a.remove(); };
+  if (!asPng){ dl(URL.createObjectURL(new Blob([xml], {type: "image/svg+xml"})), base + ".svg"); return; }
+  const img = new Image();
+  img.onload = () => { const c = document.createElement("canvas"); const k = 2;
+    c.width = svgEl.width.baseVal.value * k; c.height = svgEl.height.baseVal.value * k;
+    const g = c.getContext("2d"); g.scale(k, k); g.drawImage(img, 0, 0);
+    dl(c.toDataURL("image/png"), base + ".png"); };
+  img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml);
+}
+
+function jumpToCorrelate(key){
+  if (!key) return;
+  const path = key.slice(0, key.lastIndexOf(":"));
+  if (srcByPath.has(path)){ corrFile = path; corrCur = key; }
+  selectTab("correlate");
+  renderCorrelate();
+}
+
+function schedScheduleTable(r){
+  const crit = r.pressure || {};
+  const rows = schedOrder(r).map((su, i) => {
+    const corr = su.src && (M.scheduler.src_index || {})[su.src];
+    const cls = "su" + (su.marker ? " marker" : "") +
+      (corr ? " hascorr" : "") + (schedSel === su.id ? " selrow" : "");
+    const key = su.src ? ` data-key="${esc(su.src)}"` : "";
+    return `<tr class="${cls}" data-su="${su.id}"${key}>` +
+      `<td class="n">${i}</td><td class="n">SU${su.id}</td>` +
+      `<td class="op" title="${esc(su.mi||'')}">${esc(su.opcode||'?')}</td>` +
+      `<td>${su.latency??''}</td><td>${su.depth??''}</td>` +
+      `<td class="crit">${su.height??''}</td>` +
+      `<td class="mi">${esc(su.rp_diff||'')}</td></tr>`;
+  }).join("");
+  return `<table class="sched"><thead><tr><th class="n">#</th><th class="n">node</th>` +
+    `<th class="op">opcode</th><th title="model latency">lat</th>` +
+    `<th title="depth from region top">d</th>` +
+    `<th title="height to region bottom = critical-path distance">h</th>` +
+    `<th class="op" title="register-pressure delta">rp&#916;</th></tr></thead>` +
+    `<tbody>${rows}</tbody></table>`;
+}
+
+function schedEdgesView(r){
+  const byId = new Map(r.sus.map(su => [su.id, su]));
+  const bySrc = new Map();
+  for (const e of r.edges){ if (!bySrc.has(e.src)) bySrc.set(e.src, []); bySrc.get(e.src).push(e); }
+  const rows = schedOrder(r).map(su => {
+    const outs = (bySrc.get(su.id) || []).map(e => {
+      const d = byId.get(e.dst);
+      return `<span class="a">SU${e.dst}</span><span class="l">[${e.kind}/${e.latency}` +
+        `${e.artificial ? ",art" : ""}]</span>`;
+    }).join(" ");
+    return `<div>SU${su.id} <span class="l">${esc(su.opcode||'')}</span> \u2192 ` +
+      (outs || '<span class="l">(leaf)</span>') + `</div>`;
+  }).join("");
+  return `<div class="sched-dot">${rows}</div>`;
+}
+
+function schedDecisionsView(r){
+  if (!r.decisions || !r.decisions.length)
+    return '<div class="empty">no decision log captured for this region</div>';
+  const html = r.decisions.map((d, i) => {
+    const rq = Object.entries(d.ready || {})
+      .filter(([, v]) => v && v.length)
+      .map(([q, v]) => `${q}:{${v.map(x => "SU" + x).join(",")}}`).join("  ");
+    const cands = (d.cands || []).map(c =>
+      `<span class="cand">SU${c.su}<span class="why"> ${esc(c.reason)}</span></span>`).join(", ");
+    const pick = d.scheduled != null
+      ? `<span class="pick">\u2192 scheduled SU${d.scheduled}` +
+        `${d.pick && d.pick.reason ? " (" + esc(d.pick.reason) + ")" : ""}</span>` : "";
+    return `<div class="dec"><span class="step">step ${i}</span> ` +
+      `<span class="rq">${esc(rq)}</span><br>${cands} ${pick}</div>`;
+  }).join("");
+  const capped = r.n_decisions > r.decisions.length
+    ? `<div class="hint">showing first ${r.decisions.length} of ${r.n_decisions} steps</div>` : "";
+  return capped + html;
+}
+
+function schedInfo(k, r){
+  const p = r.pressure || {};
+  const parts = [`<b>bb.${r.bb}</b>`,
+    r.mca_region ? `region <b>${esc(r.mca_region)}</b>` : "",
+    `${r.sus.length} nodes`,
+    r.region_instrs != null ? `${r.region_instrs} instrs` : "",
+    p.max ? `<span class="muted">peak</span> ${esc(p.max)}` : ""];
+  return `<div class="sched-info">` + parts.filter(Boolean).join(" &middot; ") + `</div>`;
+}
+
+function schedBanner(s){
+  const v = s.verification || {};
+  let ratio = "", cls = "";
+  if (v.available){
+    const pct = Math.round(v.ratio * 100);
+    cls = v.ratio >= 0.9 ? "good" : v.ratio >= 0.6 ? "mid" : "bad";
+    ratio = `<span class="kv"><span class="k">debug-vs-shipped asm match</span> ` +
+      `<span class="sched-ratio ${cls}" title="${esc(v.note||'')}">${pct}%</span></span>`;
+  } else if (v.reason){
+    ratio = `<span class="kv muted">verification: ${esc(v.reason)}</span>`;
+  }
+  return `<div class="sched-banner">` +
+    `<span class="kv"><span class="k">arch</span> <span class="v">${esc(s.arch||'?')}</span></span>` +
+    ratio +
+    `<span class="kv muted" title="${esc(s.llc||'')}">via assertions llc</span>` +
+    `<span class="sched-actions">` +
+    `<button id="schedTogEdges" class="${schedRight==='edges'?'':''}">` +
+      `${schedRight==='edges'?'\u25cf':'\u25cb'} edges</button>` +
+    `<button id="schedTogDec">${schedRight==='decisions'?'\u25cf':'\u25cb'} decisions</button>` +
+    `<button id="schedTogGraph">${schedRight==='graph'?'\u25cf':'\u25cb'} graph</button>` +
+    `<button id="schedDotBtn">copy .dot</button></span></div>`;
+}
+
+function renderScheduler(){
+  const el = $("scheduler");
+  const s = M.scheduler;
+  if (!s){ el.innerHTML = '<div class="empty">the machine-scheduler pass was not run — ' +
+    're-run with <code>--debug-machine-scheduler</code> (needs an assertions-enabled llc, ' +
+    'see <code>CLAUDEBOLT_SCHED_LLC</code>)</div>'; return; }
+  if (!s.available){ el.innerHTML = `<div class="empty">scheduler data unavailable — ${esc(s.reason||'')}</div>`; return; }
+  const rg = schedRegion();
+  if (!rg){ el.innerHTML = '<div class="empty">no scheduled regions</div>'; return; }
+  const {k, r} = rg;
+
+  // kernel + region pickers
+  let pickers = "";
+  if (s.kernels.length > 1){
+    const opts = s.kernels.map((kk, i) => {
+      const v = (M.variants || []).find(v => v.sym === kk.kernel);
+      const label = v ? v.label : kk.kernel.slice(0, 60);
+      return `<option value="${i}"${i===schedK?" selected":""} title="${esc(kk.kernel)}">${esc(label)}</option>`;
+    });
+    pickers += `<div class="variant-bar"><label>kernel</label>` +
+      `<select id="schedKSel">${opts.join("")}</select></div>`;
+  }
+  if (k.regions.length > 1){
+    const opts = k.regions.map((rr, i) =>
+      `<option value="${i}"${i===schedR?" selected":""}>bb.${rr.bb} (${rr.sus.length} nodes)</option>`);
+    pickers += `<div class="variant-bar"><label>region</label>` +
+      `<select id="schedRSel">${opts.join("")}</select>` +
+      `<span class="muted">basic blocks inside the marked mainloop</span></div>`;
+  }
+
+  const right = schedRight === "decisions" ? schedDecisionsView(r)
+              : schedRight === "graph" ? schedGraphView(r) : schedEdgesView(r);
+  const rightTitle = schedRight === "decisions"
+    ? "Scheduler decisions (ready queue \u2192 candidates \u2192 pick)"
+    : schedRight === "graph" ? "DAG dependency edges drawn over the final schedule"
+    : "DAG dependency edges (successors)";
+  el.innerHTML = schedBanner(s) + pickers + schedInfo(k, r) +
+    `<div class="sched-cols">` +
+    `<div class="sched-col"><h3>Final schedule (top \u2192 bottom = issue order)</h3>` +
+      `<div class="body">${schedScheduleTable(r)}</div></div>` +
+    `<div class="sched-col"><h3>${rightTitle}</h3>` +
+      `<div class="body">${right}</div></div></div>`;
+
+  // bindings
+  const ks = $("schedKSel");
+  if (ks) ks.onchange = () => { schedK = +ks.value; schedR = 0; schedSel = null; renderScheduler(); };
+  const rs = $("schedRSel");
+  if (rs) rs.onchange = () => { schedR = +rs.value; schedSel = null; renderScheduler(); };
+  $("schedTogEdges").onclick = () => { schedRight = "edges"; renderScheduler(); };
+  $("schedTogDec").onclick = () => { schedRight = "decisions"; renderScheduler(); };
+  $("schedTogGraph").onclick = () => { schedRight = "graph"; renderScheduler(); };
+  $("schedDotBtn").onclick = copySchedDot;
+  const gm = (id, m) => { const b = $(id); if (b) b.onclick = () => { schedGraphMode = m; renderScheduler(); }; };
+  gm("schedGmSched", "sched"); gm("schedGmDag", "dag");
+  if ($("schedSvgSave")) $("schedSvgSave").onclick = () => schedSaveSvg(false);
+  if ($("schedPngSave")) $("schedPngSave").onclick = () => schedSaveSvg(true);
+  el.querySelectorAll("g.nd").forEach(g => { g.onclick = () => { schedSel = +g.dataset.su; renderScheduler(); }; });
+  el.querySelectorAll("tr.su").forEach(tr => {
+    tr.onclick = () => {
+      schedSel = +tr.dataset.su;
+      if (tr.classList.contains("hascorr") && tr.dataset.key) jumpToCorrelate(tr.dataset.key);
+      else renderScheduler();
+    };
+  });
+}
+
 function selectTab(name){
   document.querySelectorAll("#mainTabs .tab").forEach(t =>
     t.classList.toggle("on", t.dataset.p === name));
@@ -1732,7 +2125,7 @@ function init(){
   if (vis0.length) sel = vis0[0].order;
   else if (M.passes.length) sel = M.passes[0].order;
   renderBanner(); renderList(); renderDiff(); renderStages(); renderSource();
-  renderCorrelate(); initTriResize(); renderMca(); renderResources();
+  renderCorrelate(); initTriResize(); renderMca(); renderScheduler(); renderResources();
   renderText("passtable", M.passes_txt);
   renderText("log", M.compile_log);
   selectTab(M.passes.length ? "passes" : (M.stages.length ? "stages" : "resources"));
@@ -1750,6 +2143,7 @@ def render_html(model: dict[str, Any]) -> str:
         ("source", "Source"),
         ("correlate", "Correlate"),
         ("mca", "MCA"),
+        ("scheduler", "Scheduler"),
         ("resources", "Resources"),
         ("passtable", "Pass table"),
         ("log", "Compile log"),
@@ -1788,6 +2182,7 @@ def render_html(model: dict[str, Any]) -> str:
     <div class="panel" id="source"></div>
     <div class="panel" id="correlate"></div>
     <div class="panel" id="mca"></div>
+    <div class="panel" id="scheduler"></div>
     <div class="panel" id="resources"></div>
     <div class="panel" id="passtable"></div>
     <div class="panel" id="log"></div>
