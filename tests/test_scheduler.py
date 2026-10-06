@@ -189,8 +189,19 @@ def test_src_resolver_matches_correlation_keys():
     assert resolve(None) is None
 
 
-def test_build_artifact_indexes_sus_by_source():
+def test_scope_regions_trims_to_marker_bracket():
+    # the BEGIN region of the fixture holds 11 prologue SUs scheduled before the
+    # marker: they are outside the bracket and must be hidden, not shown as
+    # mainloop work (on a branch-free kernel this is the whole prologue)
     kept = sch.scope_regions(_regions())
+    begin = next(r for r in kept if r["bb"] == 76)
+    assert begin["trimmed"] == 11 and len(begin["sus"]) == 1
+    assert all(e["src"] in {su["id"] for su in begin["sus"]} for e in begin["edges"])
+
+
+def test_build_artifact_indexes_sus_by_source():
+    # marker-free copies so no SU is trimmed away by the bracket
+    kept = [dict(r, markers=[]) for r in _regions()]
     corr = ["/home/x/conv/include/conv_kernel.hpp:939"]
     art = sch.build_artifact(
         kept, {"available": False}, arch="gfx1201", llc="/x/llc", corr_keys=corr

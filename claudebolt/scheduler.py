@@ -403,7 +403,42 @@ def scope_regions(
     final: dict[tuple[str, int | None], dict[str, Any]] = {}
     for r in kept:
         final[(r["kernel"], r["bb"])] = r
-    return list(final.values())
+    return [_trim_to_markers(r) for r in final.values()]
+
+
+def _trim_to_markers(r: dict[str, Any]) -> dict[str, Any]:
+    """Cut a marker-carrying region down to the SUs inside the bracket.
+
+    ``asm volatile("# LLVM-MCA-BEGIN")`` is an ordering barrier but NOT a
+    scheduling-region boundary, so the region that contains the BEGIN marker
+    also holds everything straight-line *before* it (on a branch-free kernel
+    that can be the whole prologue), and the END region holds what follows.
+    Keep only the SUs scheduled after BEGIN / before END; record how many
+    were dropped so the viewer can say so.
+    """
+    if not r.get("markers"):
+        return r
+    order = r["schedule"] or [su["id"] for su in r["sus"]]
+    pos = {su: i for i, su in enumerate(order)}
+    lo, hi = -1, len(order)
+    for m in r["markers"]:
+        p = pos.get(m["su"])
+        if p is None:
+            continue
+        if m["kind"] == "begin":
+            lo = max(lo, p)
+        else:
+            hi = min(hi, p)
+    keep_ids = {su for su, p in pos.items() if lo < p < hi}
+    if len(keep_ids) == len(r["sus"]):
+        return r
+    r = dict(r)
+    r["sus"] = [su for su in r["sus"] if su["id"] in keep_ids]
+    r["edges"] = [e for e in r["edges"] if e["src"] in keep_ids and e["dst"] in keep_ids]
+    r["schedule"] = [su for su in order if su in keep_ids]
+    r["decisions"] = [d for d in r["decisions"] if d.get("scheduled") in keep_ids]
+    r["trimmed"] = len(order) - len(keep_ids)
+    return r
 
 
 # ---------------------------------------------------------------------------
@@ -565,6 +600,7 @@ def build_artifact(
             "region_instrs": r["region_instrs"],
             "pressure": r["pressure"],
             "critpath": r.get("critpath"),
+            "trimmed": r.get("trimmed", 0),
             "sus": sus_out,
             "edges": r["edges"],
             "decisions": decisions,

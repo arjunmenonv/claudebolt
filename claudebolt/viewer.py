@@ -1859,6 +1859,7 @@ function schedInfo(k, r){
     `${r.sus.length} nodes`,
     r.region_instrs != null ? `${r.region_instrs} instrs` : "",
     r.critpath != null ? `<span class="muted">model critical path</span> ${r.critpath}c` : "",
+    r.trimmed ? `<span class="muted" title="the LLVM-MCA marker is an ordering barrier but not a region boundary; the SUs of this region that were scheduled outside the BEGIN/END bracket (prologue / epilogue code) are hidden">${r.trimmed} SUs outside the markers hidden</span>` : "",
     p.max ? `<span class="muted">peak</span> ${esc(p.max)}` : ""];
   return `<div class="sched-info">` + parts.filter(Boolean).join(" &middot; ") + `</div>`;
 }
