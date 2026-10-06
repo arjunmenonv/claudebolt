@@ -253,7 +253,9 @@ def test_pass_bodies_are_interned(hip_run):
     assert {p["ci"] for p in model["passes"]} == {0}
     # and the HTML stays proportionally small: the bulk of the size is the fixed
     # CSS/JS template (which grows as tabs are added), not the 20 interned bodies
-    assert (run.run_dir / "viewer.html").stat().st_size < 110_000
+    # bound = the fixed JS/CSS payload (~105 KB with the Scheduler tab) + one
+    # small body; 20 duplicated bodies would add well over the slack
+    assert (run.run_dir / "viewer.html").stat().st_size < 130_000
 
 
 def test_large_runs_switch_to_lazy_loading(hip_run):
