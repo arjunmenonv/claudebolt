@@ -310,3 +310,10 @@ def test_toolchain_check_uses_recorded_compiler_version(tmp_path):
     assert t["compiler"]["major"] == 23
     assert t["llc"]["major"] is None
     assert t["major_match"] is False and t["hash_match"] is None
+
+
+def test_kbb_header_accepts_ir_block_name_suffix():
+    for line in ("kern:%bb.5", "kern:%bb.5 for.body52", "kern:%bb.5   for.body52  "):
+        m = sch._KBB_RE.match(line)
+        assert m and m["kernel"] == "kern" and m["bb"] == "5"
+    assert not sch._KBB_RE.match("  kern:%bb.5")

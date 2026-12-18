@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "claudebolt"
+dynamic = ["version"]
+description = "Godbolt-style IR and assembly explorer for GPU programming languages and DSLs (HIP, Triton): per-pass compiler dumps, GCN assembly, resource/occupancy figures and llvm-mca timings in a self-contained HTML viewer."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+claudebolt = "claudebolt.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "claudebolt.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["claudebolt*"]
+exclude = ["scripts*", "tests*"]

@@ -1,7 +1,7 @@
 """Pipeline-phase classification tests.
 
 The names below are taken from a real ``hipcc -print-after-all`` device compile
-of the project conv kernel (1,759 passes), so this doubles as documentation of
+of the large WMMA convolution kernel (1,759 passes), so this doubles as documentation of
 what actually shows up.
 """
 

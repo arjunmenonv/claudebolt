@@ -4,3 +4,10 @@ __pycache__/
 .venv/
 artifacts/
 *.egg-info/
+*.log
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+*.pyo
+.DS_Store

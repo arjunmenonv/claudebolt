@@ -5,7 +5,7 @@ that ``hipcc -S`` embeds in the GCN assembly, plus the ``.set <kernel>.num_*``
 symbols the assembler emits next to it.
 
 The occupancy model is a deliberate transcription of
-``project/conv/python/scripts/occupancy_reference.py::print_occupancy_stats`` so the
+the reference rocprof-based occupancy calculator so the
 banner in the viewer and the rocprof-derived table agree by construction
 (DESIGN.md §8 "Verification").
 """
@@ -42,7 +42,7 @@ class HwLimits:
     wave_size: int = 32
 
 
-#: gfx1201 / RDNA4 GPU (RDNA4) — see conv/design/spec.md "Hardware details".
+#: gfx1201 (RDNA4) hardware limits.
 GFX1201 = HwLimits(name="gfx1201")
 
 _HW_LIMITS: dict[str, HwLimits] = {
@@ -303,7 +303,7 @@ def derive_occupancy(
 ) -> dict[str, Any]:
     """Static occupancy for one workgroup, computed per WGP.
 
-    Mirrors ``occupancy_reference.py --occupancy-stats`` exactly: a threadblock maps to a
+    Mirrors the reference occupancy calculator exactly: a threadblock maps to a
     WGP (HIP's default compilation mode), so every budget is expressed in waves
     per WGP and then divided by the workgroup's wave count.
     """

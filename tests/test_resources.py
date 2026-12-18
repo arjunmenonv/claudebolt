@@ -64,8 +64,8 @@ def test_collect_resources_payload(kernel_asm):
 # --------------------------------------------------------------------------
 
 
-def _occupancy_reference_reference(vgpr, sgpr, lds, block_threads):
-    """Independent transcription of occupancy_reference.py::print_occupancy_stats."""
+def _occupancy_reference(vgpr, sgpr, lds, block_threads):
+    """Independent transcription of the reference occupancy calculator."""
     SIMDS_PER_WGP, VGPR_PER_SIMD, VGPR_GRAN = 4, 1536, 16
     SGPR_PER_SIMD, SGPR_GRAN, WAVES_PER_SIMD = 800, 16, 16
     LDS_PER_WGP, LDS_GRAN = 128 * 1024, 512
@@ -95,9 +95,9 @@ def _occupancy_reference_reference(vgpr, sgpr, lds, block_threads):
         (0, 0, 0, 64),  # nothing recorded -> HW cap only
     ],
 )
-def test_occupancy_matches_occupancy_reference(vgpr, sgpr, lds, threads):
+def test_occupancy_matches_reference(vgpr, sgpr, lds, threads):
     got = R.derive_occupancy(vgpr, sgpr, lds, threads)
-    blocks, warps = _occupancy_reference_reference(vgpr, sgpr, lds, threads)
+    blocks, warps = _occupancy_reference(vgpr, sgpr, lds, threads)
     assert got["blocks_per_wgp"] == blocks
     assert got["warps_per_wgp"] == warps
 

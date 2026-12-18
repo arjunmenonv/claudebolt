@@ -1,12 +1,40 @@
 # claudebolt
 
-A Godbolt-style IR and assembly explorer for GPU kernels on AMD. Point it at a
-kernel source file; it compiles the kernel, captures every compiler pass, the
-final GCN assembly, register/occupancy figures and `llvm-mca` timings, and
-writes a self-contained `viewer.html` you can open in a browser.
+A Godbolt-style IR and assembly explorer **for GPU programming languages and
+DSLs** (HIP/C++ and Triton today; cuTile and CuTe DSL are planned), targeting
+AMD GPUs. Point it at a kernel source file; it compiles the kernel, captures
+every compiler pass, the final GCN assembly, register/occupancy figures and
+`llvm-mca` timings, and writes a self-contained `viewer.html` you can open in a
+browser.
 
 Two backends: **`hip`** for HIP/C++ kernels, and **`triton`** for Triton
 kernels (see [Triton kernels](#triton-kernels)).
+
+## Feature support matrix
+
+Legend: **Yes** = supported and tested, **Partial** = works with caveats (see
+notes), **No** = not implemented yet, **Planned** = no backend exists yet.
+
+| Tab / feature | HIP/C++ (AMD) | Triton (AMD) | Triton (NVIDIA) | cuTile | CuTe DSL |
+|---|---|---|---|---|---|
+| IR pass viewer (**Passes**, diff) | Yes (LLVM IR + MIR) | Yes (ttir, ttgir, llir, llvm, mir) | Partial (1) | Planned | Planned |
+| Final IR / asm / binary (**Stages**: `.ll`, `.s`, disassembly) | Yes (GCN + `llvm-objdump`) | Yes (GCN) | Partial (PTX only; no SASS/cubin) (1) | Planned | Planned |
+| **Source** (per-line instruction counts) | Yes | Yes | Partial (1) | Planned | Planned |
+| **Correlate** (source <-> IR <-> asm) | Yes | Yes | Partial (1) | Planned | Planned |
+| **Resources** (VGPR/SGPR/LDS/spills, occupancy) | Yes | Yes (+ `num_warps`/`num_stages`) | No (needs `ptxas -v`) | Planned | Planned |
+| **MCA** (`llvm-mca`, region markers) | Yes | Yes (auto-selected region) | No | Planned | Planned |
+| **Scheduler** (machine-scheduler DAG, needs assertions `llc`) | Yes | Untested (2) | No | Planned | Planned |
+| **Pass table**, **Compile log** | Yes | Yes | Yes | Planned | Planned |
+| Offline viewing of collected runs (no toolchain) | Yes | Yes | Yes | Planned | Planned |
+
+1. NVIDIA output is kept in the same slots as AMD (`ptx` is stored as the
+   machine-code stage), but it is not validated against real NVIDIA dumps and
+   there is no SASS, `ptxas`-based resource parsing or SM occupancy model.
+2. Only exercised on HIP kernels. The Scheduler tab marks its region with `# LLVM-MCA-BEGIN/-END`; it needs
+   an assertions-enabled `llc` and is opt-in via `--debug-machine-scheduler`.
+
+cuTile and CuTe DSL are **not supported yet**; see
+[Extending to support Tile IR and CuTe DSL](#extending-to-support-tile-ir-and-cute-dsl).
 
 The design rationale lives in [`DESIGN.md`](DESIGN.md). This file is about
 running it.
@@ -15,7 +43,9 @@ running it.
 
 ## Contents
 
+- [Feature support matrix](#feature-support-matrix)
 - [Requirements](#requirements)
+- [Installation](#installation)
 - [Quick start](#quick-start)
 - [Telling claudebolt how to compile your kernel](#telling-claudebolt-how-to-compile-your-kernel)
 - [Triton kernels](#triton-kernels)
@@ -25,6 +55,7 @@ running it.
 - [What lands in the artifacts directory](#what-lands-in-the-artifacts-directory)
 - [Common options](#common-options)
 - [Reading the viewer](#reading-the-viewer)
+- [Static assembly statistics](#static-assembly-statistics)
 - [Code structure](#code-structure)
 - [Extending to support Tile IR and CuTe DSL](#extending-to-support-tile-ir-and-cute-dsl)
 - [Troubleshooting](#troubleshooting)
@@ -49,12 +80,26 @@ There are no Python dependencies beyond the standard library.
 Only *collection* needs a toolchain. Analysis and the viewer need neither ROCm
 nor Triton, so artifacts collected on a GPU box open on a laptop.
 
-The toolchains come from containers, which the wrapper scripts manage:
+The toolchains can come from containers, which the wrapper scripts manage
+(see [Development](#development)):
 
 | Script | Container | Use for |
 |---|---|---|
-| `./dev.sh` | ROCm + CK (`hipcc`) | the `hip` backend |
+| `./dev.sh` | ROCm (`hipcc`) | the `hip` backend |
 | `./triton.sh` | `rocm/pytorch` (torch + Triton) | the `triton` backend |
+
+---
+
+## Installation
+
+claudebolt needs Python 3.11 or newer and has no third-party dependencies.
+
+```bash
+pip install -e .
+claudebolt --source kernel.cpp      # same as: python3 -m claudebolt --source kernel.cpp
+```
+
+You can also run it straight from a checkout with `python3 -m claudebolt`.
 
 ---
 
@@ -336,7 +381,9 @@ run without recompiling, or if you care about the functions that
 --source PATH            kernel source to analyse                (required)
 --config PATH            claudebolt.toml
 --compile-commands PATH  compile_commands.json
+--backend NAME           hip (default) or triton
 --arch gfx1201           override the GPU arch
+--std c++17              override the C++ standard
 --opt -O3                override the optimisation level
 -I DIR / -D NAME=VAL     extra includes / defines (repeatable)
 --flag '-ffast-math'     extra compiler flag (repeatable)
@@ -357,6 +404,9 @@ run without recompiling, or if you care about the functions that
 --timeout 900            per-compile timeout
 --debug-machine-scheduler  add the Scheduler tab (needs an assertions llc)
 --sched-llc PATH         the assertions llc to use for the above
+--require-matching-llc   skip the Scheduler tab unless the debug llc has the
+                         same LLVM major version as the compiler
+--sched-llc-arg FLAG     extra backend flag for the debug llc (repeatable)
 ```
 
 `--module-scope` is worth knowing about: without it LLVM prints each pass at
@@ -468,6 +518,45 @@ for register spilling or exceeding the VGPR encoding cap.
 
 ---
 
+## Static assembly statistics
+
+`scripts/amdgpu_asm_stats.py` turns claims like "the drain block got split and
+interleaved" into reproducible numbers. It is pure stdlib and needs no toolchain.
+Inputs are one or more of: a claudebolt run directory (uses its
+`stage_final.s`), a raw `stage_final.s`, or an `mca.json`. It reports:
+
+- **Basic-block inventory** — block count, size histogram, largest blocks, and a
+  role tag per block (`mma`, `mma+mem`, `lds`, `global`, `control`, `valu`,
+  `salu`) derived from its instruction mix.
+- **Branch and EXEC-mask inventory** — `s_cbranch_*`, `s_branch` and the
+  `s_*saveexec` / exec-restore pairs that implement `if (cond)` masking.
+- **Region instruction-class mix** — MMA / DOT / LDS / GLOBAL / VALU / SALU /
+  EXEC / BRANCH / WAIT / BARRIER counts for the chosen region.
+- **MMA <-> memory interleaving** — per-MMA distance to the nearest LDS and
+  GLOBAL op, the longest run of MMA ops with no memory op between them, and the
+  number of LDS / GLOBAL / VALU ops after the last MMA (the drain tail).
+
+Regions are selected with the same logic as the MCA tab (`# LLVM-MCA-BEGIN`
+markers, then the auto-detected mainloop, then the whole kernel).
+
+```bash
+python3 scripts/amdgpu_asm_stats.py artifacts/latest                  # table
+python3 scripts/amdgpu_asm_stats.py artifacts/latest --list-kernels   # kernel labels
+python3 scripts/amdgpu_asm_stats.py artifacts/latest --kernel <mangled> --region mainloop --json
+python3 scripts/amdgpu_asm_stats.py --compare artifacts/base artifacts/new
+```
+
+| Flag | Effect |
+|---|---|
+| `--kernel LABEL` | mangled kernel label to scope to (default: first) |
+| `--region R` | `auto` (default), `mainloop`, `kernel`, or `marker:NAME` |
+| `--window N` | adjacency window in instructions (default 4) |
+| `--compare` | diff exactly two inputs on the headline metrics |
+| `--list-kernels` | list kernel labels and exit |
+| `--json` | emit JSON instead of a table |
+
+---
+
 ## Code structure
 
 claudebolt is one Python package with no third-party dependencies. The design
@@ -488,9 +577,13 @@ claudebolt/
 ├── pipeline.py       classify a pass as frontend/middle/target-ir/isel/codegen
 ├── resources.py      parse .amdgpu_metadata → VGPR/SGPR/LDS + occupancy model
 ├── mca.py            run + parse llvm-mca (with graceful "unavailable" paths)
+├── scheduler.py      parse llc's -debug-only=machine-scheduler trace into scheduler.json
+├── prune.py          slice a run's artifacts down to a subset of kernel instantiations
 ├── debuginfo.py      source ↔ IR ↔ assembly correlation from line tables
 ├── viewer.py         render the self-contained viewer.html (inlined CSS/JS)
 └── serve.py          no-cache static server rooted at artifacts/
+scripts/
+└── amdgpu_asm_stats.py   static basic-block / branch / MMA-interleaving stats for AMDGPU asm
 ```
 
 **The contract between the halves** lives in `backends/base.py`:
@@ -527,71 +620,56 @@ what a Triton compile emits.
 
 ## Extending to support Tile IR and CuTe DSL
 
-> This section is written for an agent picking up the next backends. It records
-> what was learned scouting the target environment and the exact hooks to use.
-> Read [`DESIGN.md`](DESIGN.md) §5 first for the `Backend` contract.
+**cuTile** (`cuda.tile`) and the **CuTe DSL** (`cutlass.cute`) are Python-driven,
+MLIR-based JIT compilers targeting NVIDIA GPUs. They are **not supported yet**;
+this section describes how a contributor would add them. Read
+[`DESIGN.md`](DESIGN.md) §5 first for the `Backend` contract.
 
-Both **cuTile-python** (imports as `cuda.tile`) and the **CuTe DSL**
-(`cutlass.cute`, from the `nvidia-cutlass-dsl` wheel) are Python-driven,
-MLIR-based JIT compilers targeting NVIDIA. Architecturally they are much closer
-to the Triton backend than to the HIP one: there is no compiler *binary* to
-invoke, so the pattern is **run the user's Python in a subprocess with dump
-switches on, then read the IR back out**. `backends/triton.py` is the template
-to copy.
+Architecturally these frontends are much closer to the Triton backend than to
+the HIP one: there is no compiler *binary* to invoke, so the pattern is to run
+the user's Python in a subprocess with dump switches on, then read the IR back
+out. `backends/triton.py` is the template to copy.
 
 ### What already generalises
 
-- **`parse_passes` handles the markers.** These compilers dump MLIR (`// IR
-  Dump Before …`) and, at the end, LLVM (`*** IR Dump After …`). The existing
-  `mlir` and `mixed` formats parse both — no parser changes expected.
+- **`parse_passes` handles the markers.** MLIR-based compilers dump MLIR
+  (`// IR Dump Before …`) and, at the end, LLVM (`*** IR Dump After …`). The
+  existing `mlir` and `mixed` formats parse both.
 - **The `mixed` split logic** (`_dialect_runs` / `_pair_blocks`) already copes
-  with MLIR being *Before*-only while LLVM is *After*-only. Reuse it.
-- **`pipeline.classify`** already maps `tileir` → target-ir. A new dialect just
-  needs an entry in `_LEVEL_PHASE`.
-- **The viewer, collect, serve, debuginfo layers are backend-agnostic.** A new
-  level shows up as a filter chip automatically once it appears in `ir_levels`
-  and `LEVEL_LABELS`.
+  with MLIR being *Before*-only while LLVM is *After*-only.
+- **`pipeline.classify`** already maps `tileir` to target-ir. A new dialect needs
+  an entry in `_LEVEL_PHASE`.
+- **The viewer, collect, serve and debuginfo layers are backend-agnostic.** A new
+  level shows up as a filter chip once it appears in `ir_levels` and
+  `LEVEL_LABELS`.
 - **`tileir`** is already listed in `parse_passes.DEFAULT_LEVEL_EXT`,
   `collect.STAGE_LABELS/STAGE_ORDER`, `pipeline`, and `viewer.LEVEL_LABELS`.
 
 ### The hooks to fill in (per backend)
 
 1. **A new `Backend` subclass** in `backends/`, registered in
-   `backends/__init__.py` `_REGISTRY` (lazy import — keep it that way so the
-   analysis host never imports the toolchain).
-2. **`ir_levels`, `level_ext`, `pass_dump_format`** class attributes. For a
-   TileIR-capable Triton fork this is `["ttir", "tileir", "llir", …]`; for CuTe
-   DSL it is whatever dialect chain the DSL prints.
+   `backends/__init__.py` `_REGISTRY`. Keep the import lazy so the analysis host
+   never imports the toolchain.
+2. **`ir_levels`, `level_ext`, `pass_dump_format`** class attributes, describing
+   the dialect chain the DSL prints.
 3. **A `level_classifier`** (see `triton.classify_levels`) that walks the pass
    list and labels each MLIR pass with the dialect it *produces*, keyed off the
-   conversion-pass boundaries. TileIR's boundary in the vendor fork is
-   `ConvertTritonToCudaTile` / `triton-to-tileir`; the *original* Triton
-   prototype's `parse_ir_dump.py` (in `prototype-repo/…/claudebolt/`) has the
-   exact pass-name lists — mine them.
+   conversion-pass boundaries.
 4. **A dump environment** (see `triton.dump_env`): the env vars that make the
-   compiler print every pass and keep line info, plus a private cache/`always
-   compile` switch so a warm cache doesn't yield an empty timeline. Discover the
-   real variable names from the DSL's docs — do not guess.
-5. **Resource parsing.** This is the one part that does **not** carry over: the
-   HIP/`resources.py` parser reads AMD `.amdgpu_metadata`. NVIDIA targets lower
-   to PTX/cubin, so registers/spills/smem come from `ptxas -v` or `nvdisasm`
-   instead. Write an NVIDIA analogue of `parse_amdgpu_metadata`; the occupancy
-   model is SM-based, not WGP-based, so it is a fresh derivation.
+   compiler print every pass and keep line info, plus a private cache and an
+   "always compile" switch so a warm cache does not yield an empty timeline.
+   Take the variable names from the DSL's documentation.
+5. **Resource parsing.** This part does not carry over: `resources.py` reads AMD
+   `.amdgpu_metadata`. NVIDIA targets lower to PTX/cubin, so registers, spills
+   and shared memory come from `ptxas -v` or `nvdisasm`. Write an NVIDIA
+   analogue of `parse_amdgpu_metadata`; the occupancy model is SM-based rather
+   than WGP-based, so it is a fresh derivation.
 
-### Environment notes (NVIDIA GPU box, for whoever continues)
+### Test discipline
 
-- Container **`torch_container`** has both `cuda.tile` **1.2.0** and
-  `cutlass.cute` **4.3.5**, plus Triton 3.6 — a single place to build and test.
-- Sample kernels live under `/path/to/samples/`: `cuTile-EarlyAccess/`
-  (cuTile samples: VectorAddition, MatMul, AttentionFMHA, …), `cutile-python/`
-  (source tree), and `Triton-to-tile-IR/` (the Triton→TileIR path).
-- **Open question, still unresolved:** the exact dump switch / API each DSL uses
-  to emit per-pass IR. That is the first thing to pin down — everything else
-  follows the Triton backend.
-- **Test discipline:** capture one real dump per backend as a fixture and unit
-  test the classifier against it, exactly as `tests/test_parse_passes.py` does
-  for the Triton `mixed` dump. Do not add a code path you cannot test against
-  real output.
+Capture one real dump per backend as a fixture and unit-test the classifier
+against it, as `tests/test_parse_passes.py` does for the Triton `mixed` dump.
+Do not add a code path you cannot test against real output.
 
 ---
 
@@ -637,15 +715,23 @@ flag resolution, resource/occupancy maths, viewer generation and both
 backends' cache/dump handling (the toolchain is faked). Only the
 `integration`-marked tests shell out to a real `hipcc`/Triton.
 
-`dev.sh` creates or starts a container named `claudebolt-dev` from the ROCm
-image, mounts the host tree at `/workspace`, and hands file ownership back
-to you on exit. Override with `CLAUDEBOLT_CONTAINER`, `CLAUDEBOLT_IMAGE`,
-`CLAUDEBOLT_HOST_ROOT` or `CLAUDEBOLT_PATH`. `triton.sh` is the same wrapper
-pointed at a `rocm/pytorch` (torch + Triton) container.
+`dev.sh` creates or starts a ROCm container, mounts the host tree into it, runs
+your command there, and hands file ownership back to you on exit. `triton.sh`
+is the same wrapper pointed at a `rocm/pytorch` (torch + Triton) container.
+Both are configured through environment variables:
+
+| Variable | Meaning |
+|---|---|
+| `CLAUDEBOLT_CONTAINER` | name of the container to create or reuse |
+| `CLAUDEBOLT_IMAGE` | Docker image the container is created from |
+| `CLAUDEBOLT_HOST_ROOT` | host directory mounted into the container |
+| `CLAUDEBOLT_PATH` | `PATH` inside the container (Python and LLVM tool locations differ between images) |
+
+See the header of each script for the defaults.
 
 Adding a backend means implementing the `Backend` ABC in
 `claudebolt/backends/base.py` and registering it in `backends/__init__.py`.
 Nothing in `collect.py` or `viewer.py` knows about hipcc — they consume only
 the `RawDumps` contract. See
 [Extending to support Tile IR and CuTe DSL](#extending-to-support-tile-ir-and-cute-dsl)
-for a worked plan.
+for a contributor guide.

@@ -11,9 +11,9 @@ Godbolt-style IR/assembly explorer for GPU kernels. Point it at a kernel source;
 
 ## Environment
 
-- `./dev.sh <cmd>` runs in the ROCm+CK container (`claudebolt-dev`) for the `hip` backend; mounts the host tree at `/workspace` and hands file ownership back on exit.
-- `./triton.sh <cmd>` runs in a `rocm/pytorch` (torch + Triton) container.
-- Default arch is `gfx1201` (RDNA4). The occupancy model in `resources.py` is a deliberate transcription of `project/conv/python/scripts/occupancy_reference.py`; keep them in agreement.
+- `./dev.sh <cmd>` runs a command in a ROCm container (default image: a ROCm + Composable Kernel image) for the `hip` backend; it mounts the repo into the container and hands file ownership back to the host user on exit. Container name, image and mount paths are overridable via `CLAUDEBOLT_*` environment variables (see the script header).
+- `./triton.sh <cmd>` is a preset over `dev.sh` using a `rocm/pytorch` container (torch + Triton) for the `triton` backend.
+- Default arch is `gfx1201` (RDNA4). The occupancy model in `resources.py` is a documented approximation of the RDNA wavefront/VGPR/SGPR/LDS allocation rules: per-WGP budgets (4 SIMDs, 1536 VGPRs/SIMD, 16-register VGPR/SGPR allocation granule, 512 B LDS granule, 128 KiB LDS, 16 waves/SIMD, wave32), with a workgroup mapped to one WGP. It is a static estimate, not a measured value; keep the limits in `HwLimits` in sync with that documentation.
 
 ## Key facts
 
@@ -30,6 +30,7 @@ Godbolt-style IR/assembly explorer for GPU kernels. Point it at a kernel source;
 ## Testing
 
 ```bash
+pip install -e '.[test]'         # installs pytest (the `test` extra in pyproject.toml)
 ./dev.sh pytest -q               # full suite, ROCm container
 ./triton.sh pytest -q            # full suite, Triton container
 pytest -q -m "not integration"   # host, no toolchain (fakes the compiler)
@@ -38,3 +39,4 @@ pytest -q -m "not integration"   # host, no toolchain (fakes the compiler)
 - Unit tests need no GPU/compiler and cover parsers, classifiers, flag resolution, resource/occupancy maths, viewer generation, and both backends' cache/dump handling.
 - Only `integration`-marked tests shell out to a real `hipcc`/Triton.
 - Discipline for new backends: capture one real per-pass dump as a fixture and unit-test the classifier against it (as `tests/test_parse_passes.py` does). Do not add a code path you cannot test against real output.
+- `scripts/amdgpu_asm_stats.py` is a standalone static asm-stats tool (it accepts a run directory, a raw `stage_final.s`, or an `mca.json`, and is independent of the collection pipeline).

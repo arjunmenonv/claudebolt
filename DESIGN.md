@@ -1,18 +1,15 @@
-# Claudebolt (HIP / LLVM edition) — Design & Handoff Doc
+# Claudebolt — Design Document
 
-> Status: **implemented** for the HIP/LLVM and Triton backends; this document
-> is kept as the design record and the context bridge for the next agent (the
-> TileIR / cuTile / CuTe DSL backends are still open — see the README section
-> "Extending to support Tile IR and CuTe DSL"). It is grounded in (a) the
-> project spec at `project/conv/design/spec.md` ("Sub-Agent side quest:
-> Godbolt like IR analysis tool") and (b) the original Triton prototype at
-> `an-internal-prototype/`.
+> Status: **implemented** for the HIP/LLVM and Triton backends. This document
+> is the design record. Tile IR / cuTile / CuTe DSL backends are future work
+> and are **not** supported today; they are described here only as the intended
+> consumers of the backend abstraction.
 >
-> What shipped beyond the original plan: the Triton backend runs the kernel
-> script in a subprocess and reads its cache rather than driving a binary; the
-> pass parser gained a ``mixed`` mode for dumps that carry an MLIR pipeline
-> followed by LLVM's; and a source ↔ IR ↔ assembly correlation view was added.
-> The milestones in §8 are historical.
+> Beyond the original plan, the Triton backend runs the kernel script in a
+> subprocess and reads its cache rather than driving a binary; the pass parser
+> has a `mixed` mode for dumps that carry an MLIR pipeline followed by LLVM's;
+> and a source <-> IR <-> assembly correlation view was added. The milestones in
+> §8 are historical.
 
 ---
 
@@ -20,21 +17,21 @@
 
 A [Godbolt](https://godbolt.org/)-style, browser-based tool to **visualize the
 LLVM IR, GCN assembly, and per-pass IR transformations** produced by `hipcc`
-when compiling the RDNA4 WMMA convolution kernel (and, later, any
-open-source-compiler kernel).
+when compiling GPU kernels such as a templated RDNA4 WMMA convolution (and,
+later, kernels from other open-source compilers).
 
 Concretely it must:
 
 1. Take **just a kernel source file** (the user should NOT have to paste or
    assemble include files) and produce its IR / asm.
 2. Show **per-LLVM-pass IR diffs** (how loops unroll, how registers get
-   allocated, how much software pipelining survives) — the same value the
-   Triton prototype gives for MLIR passes.
+   allocated, how much software pipelining survives) — the same value Triton's MLIR pass dumps give.
 3. Show **final-stage artifacts**: LLVM IR (`.ll`), GCN assembly (`.s`),
    and the disassembled code object.
 4. Run **`llvm-mca`** on the GCN assembly for static throughput/port analysis.
 5. Present all of this in a **self-contained HTML viewer** served over HTTP,
-   viewable through an SSH tunnel (dev box is remote, inside a container).
+   viewable through an SSH tunnel (the dev box is often remote, inside a
+   container).
 6. Be **extensible** to other compilers/IRs later (Triton TTGIR/TileIR, cuTe
    DSL, cuTile tile IR) via a backend abstraction.
 
@@ -46,61 +43,44 @@ Concretely it must:
 
 ---
 
-## 2. Where this lives (repo layout per spec)
+## 2. Environment
 
-- Create as a **separate git repository** at `/workspace/claudebolt`.
-- **git-submodule** it into the `project/` project.
-- Reuse relevant portions of the Triton prototype
-  (`.../triton_kernels/claudebolt/`) — see §5 for what to keep vs replace.
-- This `DESIGN.md` stays at the repo root as the living design record.
-
-> Host/container path note: the host dir `/path/to/home/...` is mounted at
-> `/workspace/...` inside the container `ck_dev_container`. All compiles must
-> run **inside the container** (that is where `hipcc` + ROCm live).
-
-Use another docker container built from the same image as `ck_dev_container` for developing the analysis tool.
+All compiles run where `hipcc` and ROCm live, typically a ROCm container
+(`dev.sh` wraps this; `triton.sh` does the same for a `rocm/pytorch` image with
+Triton). The analysis half needs neither (see §5).
 
 ---
 
-## 3. What the Triton prototype already does (reuse analysis)
+## 3. Reusable core
 
-The existing prototype (`triton_kernels/claudebolt/`) is 4 files:
-
-| File | Role | Reuse for HIP? |
-|---|---|---|
-| `run_and_dump.sh` | sets env vars, runs a Python "runner" that triggers Triton compilation, then parses + generates + serves | **Replace** the collection half (Triton env vars → hipcc invocation); keep the orchestration shape |
-| `parse_ir_dump.py` | splits a raw MLIR `-print-before-all` dump into one file per pass, classifies IR level | **Adapt**: LLVM's `-print-after-all` marker format differs from MLIR's `// IR Dump Before`; rewrite the splitter, keep the per-pass-file + `COMPILER_PASSES.txt` output contract |
-| `generate_viewer.py` | builds a self-contained `viewer.html` with a pass sidebar, side-by-side diff, stage-dumps tab, keyboard nav | **Reuse heavily** — this is compiler-agnostic once fed `NNN_<level>_<pass>.<ext>` files + `stage_final.*`. Generalize the "IR level" badges/filters to be backend-supplied |
-| `serve.py` | no-cache `SimpleHTTPRequestHandler`, serves `artifacts/` so `latest/` symlink resolves | **Reuse as-is** |
-
-**Key insight:** the viewer + server + "per-pass file" data contract are the
-reusable core. The *collection* layer is compiler-specific. So the design is a
-thin **backend interface** that emits the same on-disk artifact layout the
-viewer already understands.
+The viewer, the no-cache HTTP server, and the "per-pass file" data contract
+(`NNN_<level>_<pass>.<ext>` plus `stage_final.*`) are compiler-agnostic. The
+*collection* layer is compiler-specific. So the design is a thin **backend
+interface** that emits the one on-disk artifact layout the viewer understands.
 
 ---
 
 ## 4. HIP / LLVM backend — how collection works
 
-We already know the exact compile command (captured from the conv project's
-CMake with `make VERBOSE=1`). The essential flags:
+The essential flags of a typical compile command (as captured from a CMake
+build with `make VERBOSE=1`):
 
 ```
-hipcc -I <proj>/include -std=c++17 --offload-arch=gfx1201 -O3 \
+hipcc -I <project>/include -std=c++17 --offload-arch=gfx1201 -O3 \
       -D__HIP_PLATFORM_AMD__=1 <kernel>.cpp
 ```
 
 ### 4.1 Solving the "only show me the kernel source" / include problem
 Do **not** ask the user to paste includes. Instead resolve flags automatically:
 
-- Turn on `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` in the conv project and read
+- Turn on `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` in the target project and read
   `build/compile_commands.json`. Each entry has the full include set + defines
   + arch for a TU. The tool looks up the entry for the requested source file
   and reuses its `command`/`arguments` verbatim, swapping in the dump flags.
 - Fallback: a small `claudebolt.toml` in the target project declaring
   `include_dirs`, `defines`, `arch`, `std`, `extra_flags` for ad-hoc files.
 
-This is the HIP analogue of the Triton "runner script contract."
+This is the HIP analogue of the Triton "runner script" contract.
 
 ### 4.2 What to dump (device code only)
 Use `--cuda-device-only` so we get the GPU code object, not host x86.
@@ -120,7 +100,7 @@ is incomplete, surface a clear "MCA model unavailable for this target" banner
 rather than silently showing garbage. (This is a known risk — see §7.)
 
 ### 4.3 Pass-diff caveat (LLVM vs MLIR)
-The Triton tool relies on MLIR's `// IR Dump Before <Pass>` markers where
+A pure-MLIR flow relies on MLIR's `// IR Dump Before <Pass>` markers where
 "before pass N+1" == "after pass N". LLVM's `-print-after-all` emits
 `*** IR Dump After <PassName> ***` markers instead. The splitter must:
 - Split on `*** IR Dump After ... ***` (and optionally `Before`).
@@ -136,20 +116,20 @@ The Triton tool relies on MLIR's `// IR Dump Before <Pass>` markers where
 ## 5. Proposed architecture
 
 ```
-claudebolt/                       (new git repo @ /workspace/claudebolt)
+claudebolt/
 ├── DESIGN.md                     ← this file
 ├── claudebolt/                   ← package
 │   ├── backends/
 │   │   ├── base.py               ← Backend ABC: collect(source, opts) -> artifacts
-│   │   ├── hip_llvm.py           ← hipcc/LLVM backend (first, primary)
-│   │   └── triton.py             ← (later) port of the existing prototype, including the Tile IR backend for triton
+│   │   ├── hip_llvm.py           ← hipcc/LLVM backend (`hip`)
+│   │   └── triton.py             ← Triton backend (`triton`)
 │   ├── collect.py                ← drives a Backend, writes the artifact layout
 │   ├── parse_passes.py           ← splits raw per-pass dump -> NNN_<level>_<pass>.<ext>
 │   ├── viewer.py                 ← generalized generate_viewer.py (backend-agnostic)
 │   └── serve.py                  ← reused no-cache HTTP server
-├── run.sh                        ← thin CLI wrapper (analogue of run_and_dump.sh)
+├── run.sh                        ← thin CLI wrapper
 ├── examples/
-│   └── conv_hip.toml             ← flags for project/conv kernels
+│   └── conv_hip.toml             ← example flags file for a HIP kernel
 └── artifacts/                    ← generated (gitignored); latest/ symlink
 ```
 
@@ -182,15 +162,15 @@ artifacts/latest -> <name>_<ts>   # stable URL across runs
 ---
 
 ## 6. Viewer feature set (v1)
-Reuse the prototype's UI; add HIP-relevant panels:
+HIP-relevant panels:
 - **Passes tab**: sidebar of LLVM passes with changed/unchanged badges; keyboard
   nav (`j/k`, arrows, `d/s`, `H` hide-unchanged); side-by-side before/after diff.
 - **Stages tab**: LLVM IR, GCN ASM, disassembly.
 - **MCA tab** (new): render `llvm-mca` summary (dispatch/port pressure, est.
   cycles/iter) alongside the asm.
 - **Resources banner** (new): VGPR/SGPR/AGPR, LDS bytes, scratch, occupancy —
-  the numbers that actually gate this kernel (255-VGPR cap; 2-waves/SIMD target
-  from spec §Hardware details).
+  the numbers that actually gate a kernel (e.g. the 255-VGPR per-thread cap and
+  the resulting waves/SIMD).
 
 ---
 
@@ -207,53 +187,45 @@ Reuse the prototype's UI; add HIP-relevant panels:
    finer control. Decide which is more robust during bring-up.
 4. **Include resolution**: prefer `compile_commands.json`; the TOML fallback is
    for one-off files outside a CMake project.
-5. **Remote viewing**: same tunnel pattern as the prototype
-   (`serve.py <port>` in container → port-forward on VM → `ssh -L`). Keep the
+5. **Remote viewing**: serve with `serve.py <port>` in the container, then
+   port-forward / `ssh -L` to the dev box. Keep the
    no-cache server; keep the `latest/` symlink so the URL is stable.
 
 ---
 
-## 8. Suggested milestones (for the implementing agent)
-1. **M0** — repo init at `/workspace/claudebolt`, submodule into `project/`,
-   drop this doc, copy `serve.py` + `generate_viewer.py` from the prototype.
-2. **M1** — `hip_llvm` backend: given `conv/kernels/conv_kernel.cpp` (flags via
+## 8. Milestones (historical)
+1. **M0** — repo skeleton, no-cache HTTP server, viewer generator.
+2. **M1** — `hip` backend: given a kernel source (flags via
    `compile_commands.json`), produce `stage_final.ll` + `stage_final.s` +
-   `resources.json`. No viewer yet; assert files are non-empty.
-3. **M2** — per-pass dump + `parse_passes.py` for LLVM marker format; generate
-   `NNN_llvm_*.ll` + `COMPILER_PASSES.txt`.
-4. **M3** — generalize `generate_viewer.py` to a single `llvm` level; serve;
-   verify diff/stages tabs render through the SSH tunnel.
+   `resources.json`. Assert files are non-empty.
+3. **M2** — per-pass dump + `parse_passes.py` for the LLVM marker format;
+   generate `NNN_llvm_*.ll` + `COMPILER_PASSES.txt`.
+4. **M3** — a single-`llvm`-level viewer; serve and verify the diff/stages tabs.
 5. **M4** — MCA tab + resources banner (subject to §7.1).
-6. **M5** — `Backend` ABC + port the Triton prototype behind it (proves the
-   abstraction) — only after HIP works end to end.
+6. **M5** — `Backend` ABC + the Triton backend (proves the abstraction).
 
 ### Verification per milestone
-- Diff each generated artifact against a hand-run `hipcc ... -S`/`-S -emit-llvm`
-  to confirm the tool's output matches a manual compile.
-- Cross-check `resources.json` (VGPR/LDS) against `occupancy_reference.py` output from
-  the conv project's rocprof runs (same kernel → numbers should agree).
+- Diff each generated artifact against a hand-run `hipcc ... -S` /
+  `-S -emit-llvm` to confirm the tool's output matches a manual compile.
+- Cross-check `resources.json` (VGPR/LDS) against an independent source for the
+  same kernel (e.g. rocprof kernel metadata); the numbers should agree.
 
 ---
 
-## 9. Pointers (read these for context)
-- Spec ask: `project/conv/design/spec.md` §"Sub-Agent side quest: Godbolt like
-  IR analysis tool" and §"Code Analysis" (item 6).
-- Triton prototype to mine: `prototype-repo/prototype_kernels/conv2d/triton_kernels/
-  claudebolt/` (`generate_viewer.py`, `serve.py`, `parse_ir_dump.py`,
-  `run_and_dump.sh`, `README.md`).
-- Target kernel + known-good compile flags: `project/conv/` (get exact flags
-  via `cmake --build build --verbose` or `compile_commands.json`).
-- Hardware facts for the resources banner: `project/conv/design/spec.md`
-  §"Hardware details" (RDNA4/gfx1201: 1536 VGPR/SIMD, 128KB LDS/WGP, 255-reg
-  cap, 2-waves/SIMD occupancy target).
-- LLVM tools: `/opt/rocm/lib/llvm/bin/{opt,llc,llvm-mca,llvm-objdump}`.
+## 9. Pointers
+- LLVM tools used: `opt`, `llc`, `llvm-mca`, `llvm-objdump` from the ROCm LLVM
+  (typically `/opt/rocm/lib/llvm/bin/`).
+- Compile flags for a real project come from its `compile_commands.json`
+  (e.g. `cmake -DCMAKE_EXPORT_COMPILE_COMMANDS=ON`) or from `claudebolt.toml`;
+  see `examples/conv_hip.toml`.
+- Hardware limits for the resources banner live in `claudebolt/resources.py`
+  (`HwLimits`); the default target is gfx1201 (RDNA4).
 
 ---
 
 ## 10. Unit tests (test-driven development)
 
-Write these tests **before** the corresponding implementation (the milestone in
-`[Mx]` says when). Framework: `pytest`. Layout: `tests/` at repo root,
+Guidance for tests, ideally written before the implementation. Framework: `pytest`. Layout: `tests/` at repo root,
 `tests/fixtures/` holds small checked-in sample inputs.
 
 ### 10.1 Two tiers — keep them separate
@@ -265,17 +237,17 @@ with no GPU. Split accordingly and mark with pytest markers:
   viewer HTML generation, artifact-layout writing, MCA-output parsing. These run
   on **checked-in fixtures** (captured dump snippets) — fast, hermetic, CI-able.
 - **`integration`** (`@pytest.mark.integration`, needs container + `hipcc`):
-  actually compile the conv kernel and assert real artifacts appear. Skipped
+  actually compile a sample kernel and assert real artifacts appear. Skipped
   automatically when `hipcc` is absent (`shutil.which("hipcc") is None`).
 
 Run: `pytest -m "not integration"` (dev laptop) / `pytest` (in container).
 
 ### 10.2 Fixtures to capture once (commit them)
 - `fixtures/print_after_all_small.txt` — ~5 passes of real `-print-after-all`
-  output from a *tiny* HIP kernel (not the full conv — keep it small), incl. at
+  output from a *tiny* HIP kernel (keep it small), incl. at
   least one pass that leaves IR unchanged and one that changes it.
 - `fixtures/compile_commands.json` — a trimmed real entry for
-  `conv_kernel.cpp` (paths + `-I`/`-D`/`--offload-arch`).
+  a sample kernel (paths + `-I`/`-D`/`--offload-arch`).
 - `fixtures/llvm_mca_out.txt` — a real `llvm-mca` summary (or a "no scheduling
   model" error, to test the §7.1 fallback path).
 - `fixtures/kernel.s` / `fixtures/kernel.ll` — short real stage outputs.
@@ -310,10 +282,9 @@ Run: `pytest -m "not integration"` (dev laptop) / `pytest` (in container).
 **`backends/hip_llvm.py` — resource parsing [M4]** (pure unit)
 - `test_parse_vgpr_sgpr_lds_scratch`: fixture metadata → correct
   `resources.json` fields.
-- `test_occupancy_derivation`: given VGPR/LDS + the gfx1201 HW limits (spec
-  §Hardware details: 1536 VGPR/SIMD, 128KB LDS/WGP, 255-reg cap), computes the
-  waves/SIMD the same way; assert the known conv numbers (248 VGPR, 20,992 B
-  LDS → expected occupancy) match `occupancy_reference.py`.
+- `test_occupancy_derivation`: given VGPR/LDS + the gfx1201 HW limits
+  (`HwLimits` in `resources.py`), computes waves/SIMD; assert hand-computed
+  expected values for a few representative VGPR/LDS combinations.
 
 **MCA parsing [M4]** (pure unit)
 - `test_parse_mca_summary`: fixture → dispatch width, port pressure, est.
@@ -352,17 +323,17 @@ Run: `pytest -m "not integration"` (dev laptop) / `pytest` (in container).
   parse into the right options; unknown backend → clear error.
 
 ### 10.4 Integration tests (need container + hipcc) [M1/M5]
-- `test_compile_conv_produces_ir_and_asm`: run the HIP backend on
-  `conv/kernels/conv_kernel.cpp`; assert `stage_final.ll` and `stage_final.s`
+- `test_compile_sample_produces_ir_and_asm`: run the HIP backend on
+  a sample kernel; assert `stage_final.ll` and `stage_final.s`
   are non-empty and contain expected tokens (e.g. `define` in `.ll`, a
   `v_wmma` mnemonic in `.s`).
-- `test_resources_match_rocprof`: `resources.json` VGPR/LDS agree (within the
-  known values) with a `occupancy_reference.py` run on a rocprof `.db` for the same
-  kernel — the cross-check from §8 "Verification".
-- `test_pass_dump_nonempty`: `-print-after-all` on the conv kernel yields a
+- `test_resources_match_metadata`: `resources.json` VGPR/LDS agree with an
+  independent source for the same kernel — the cross-check from §8
+  "Verification".
+- `test_pass_dump_nonempty`: `-print-after-all` on a sample kernel yields a
   parseable multi-pass dump end-to-end (collect → parse → N>1 pass files).
-- `test_triton_backend_parity` [M5]: the ported Triton backend still reproduces
-  the prototype's pass count on its sample kernel (guards the refactor).
+- `test_triton_backend_parity`: the Triton backend reproduces the expected
+  pass count on its sample kernel (guards refactors).
 
 ### 10.5 TDD workflow guidance
 - Each milestone: **red** (write the §10.3 tests for that module against a

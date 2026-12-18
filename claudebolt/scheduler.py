@@ -49,7 +49,9 @@ REGION_MARK = "********** MI Scheduling **********"
 _PICK_NEXT = "::schedule picking next node"
 _FINAL_MARK = "*** Final schedule for %bb."
 
-_KBB_RE = re.compile(r"^(?P<kernel>\S.*):%bb\.(?P<bb>\d+)\s*$")
+# `kernel:%bb.N` optionally followed by the IR block name, which an
+# assertions-enabled clang keeps (`kernel:%bb.5 for.body52`).
+_KBB_RE = re.compile(r"^(?P<kernel>\S+):%bb\.(?P<bb>\d+)(?:\s+\S.*)?\s*$")
 _RINSTRS_RE = re.compile(r"^\s*RegionInstrs:\s*(?P<n>\d+)")
 _SU_RE = re.compile(r"^SU\((?P<id>\d+)\):\s+(?P<mi>.*\S)\s*$")
 _INT_FIELD_RE = re.compile(
