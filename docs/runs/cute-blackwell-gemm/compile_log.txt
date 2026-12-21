@@ -1,9 +1,10 @@
-$ /usr/bin/python3 /tmp/claudebolt-cute-g5pgf1g0/_claudebolt_cute_launcher.py  # script=/workspace/claudebolt/claudebolt/examples/cute_blackwell_gemm.py
+$ /usr/bin/python3 /tmp/claudebolt-cute-zybaj2_e/_claudebolt_cute_launcher.py  # script=/workspace/claudebolt/claudebolt/examples/cute_blackwell_gemm.py
 # CUTE_DSL_ARCH=sm_100a
-# CUTE_DSL_DUMP_DIR=/tmp/claudebolt-cute-g5pgf1g0/dump
+# CUTE_DSL_DUMP_DIR=/tmp/claudebolt-cute-zybaj2_e/dump
 # exit status 0
 --- stdout ---
 compiled Blackwell DenseGemmKernel (sm_100a)
 --- pass-dump notes ---
+[claudebolt] warning: debug-info MLIR clone failed (Unable to parse module assembly:
 [claudebolt] stopped clone pass dump before cuda-to-binary
 [claudebolt] skipped internal unregistered passes during clone dump: int-range-optimizations, convert-vector-to-scf, arith-expand, convert-math-to-funcs, flatten-locs, legalize-llvm-types, expand-strided-metadata, optimize-llvm-for-backend, ensure-debug-info-scope-on-llvm-func

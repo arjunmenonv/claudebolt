@@ -1,9 +1,9 @@
 $ /usr/local/bin/python-triton-tileir /workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py
-# TRITON_CACHE_DIR=/tmp/claudebolt-triton-p5tkwcxv
+# TRITON_CACHE_DIR=/tmp/claudebolt-triton-ord21w0_
 # exit status 0
 --- stdout ---
 compiled matmul_kernel (85584B cubin)
 
 --- tileiras remarks ---
-$ /usr/local/cuda/bin/tileiras --gpu-name=sm_100 --opt-level=3 --remarks=all --remark-format=yaml --remarks-output-file=/tmp/claudebolt-remarks-rfe0uyds/tileir_remarks.yaml --lineinfo /tmp/claudebolt-triton-p5tkwcxv/FDZ2BPLH72FRZPCKWEWJEQYP72RPKJ67V5ULGLCMLK6PXVNQAE3A/matmul_kernel.bytecode -o /tmp/claudebolt-triton-tileir-1pi7e_2u/matmul_kernel.cubin
+$ /usr/local/cuda/bin/tileiras --gpu-name=sm_100 --opt-level=3 --remarks=all --remark-format=yaml --remarks-output-file=/tmp/claudebolt-remarks-9e1sx_zy/tileir_remarks.yaml --lineinfo /tmp/claudebolt-triton-ord21w0_/FDZ2BPLH72FRZPCKWEWJEQYP72RPKJ67V5ULGLCMLK6PXVNQAE3A/matmul_kernel.bytecode -o /tmp/claudebolt-triton-tileir-8chzyi68/matmul_kernel.cubin
 # exit status 0

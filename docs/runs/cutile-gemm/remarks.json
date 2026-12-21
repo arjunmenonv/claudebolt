@@ -29,34 +29,6 @@
   },
   {
     "kind": "Passed",
-    "pass": "Memory",
-    "name": "RemarkMemoryLoadInstructionSelected",
-    "function": "tiled_gemm",
-    "debug_loc": {
-      "file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
-      "line": 31,
-      "column": 12
-    },
-    "remark_id": 1,
-    "remark": "Load instruction selected",
-    "reasons": [],
-    "args": [
-      {
-        "RemarkId": "1"
-      },
-      {
-        "Remark": "Load instruction selected"
-      },
-      {
-        "Instruction": "TMA Load instruction"
-      },
-      {
-        "Shape": "[32, 64]"
-      }
-    ]
-  },
-  {
-    "kind": "Passed",
     "pass": "Tensor-core",
     "name": "RemarkTensorCoreMMA",
     "function": "tiled_gemm",
@@ -83,6 +55,34 @@
       },
       {
         "NumCTAs": "1"
+      }
+    ]
+  },
+  {
+    "kind": "Passed",
+    "pass": "Memory",
+    "name": "RemarkMemoryLoadInstructionSelected",
+    "function": "tiled_gemm",
+    "debug_loc": {
+      "file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
+      "line": 31,
+      "column": 12
+    },
+    "remark_id": 1,
+    "remark": "Load instruction selected",
+    "reasons": [],
+    "args": [
+      {
+        "RemarkId": "1"
+      },
+      {
+        "Remark": "Load instruction selected"
+      },
+      {
+        "Instruction": "TMA Load instruction"
+      },
+      {
+        "Shape": "[32, 64]"
       }
     ]
   },

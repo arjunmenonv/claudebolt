@@ -2702,7 +2702,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:1:-:2"
           },
-          "cls": "OTHER",
+          "cls": "SYNC",
           "src_file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
           "src_line": 23,
           "inlined_chain": [
@@ -2920,7 +2920,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:1:-:2"
           },
-          "cls": "OTHER",
+          "cls": "SYNC",
           "src_file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
           "src_line": 23,
           "inlined_chain": [
@@ -3392,7 +3392,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:-:-:1"
           },
-          "cls": "OTHER",
+          "cls": "CTRL",
           "src_file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
           "src_line": 23,
           "inlined_chain": [
@@ -4444,7 +4444,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:-:-:1"
           },
-          "cls": "OTHER",
+          "cls": "TC/MMA",
           "src_file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
           "src_line": 30,
           "inlined_chain": [
@@ -4480,7 +4480,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:1:-:1"
           },
-          "cls": "OTHER",
+          "cls": "TC/MMA",
           "src_file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
           "src_line": 30,
           "inlined_chain": [
@@ -5928,7 +5928,7 @@
             ],
             "ctrl_str": "02:-:1:Y:0"
           },
-          "cls": "TMA",
+          "cls": "CTRL",
           "src_file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
           "src_line": 23,
           "inlined_chain": [
@@ -6328,7 +6328,7 @@
             ],
             "ctrl_str": "02:-:-:-:1"
           },
-          "cls": "OTHER",
+          "cls": "FALU",
           "src_file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
           "src_line": 24,
           "inlined_chain": [
@@ -6512,7 +6512,7 @@
             ],
             "ctrl_str": "04:-:-:-:1"
           },
-          "cls": "OTHER",
+          "cls": "FALU",
           "src_file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
           "src_line": 24,
           "inlined_chain": [
@@ -6588,7 +6588,7 @@
             ],
             "ctrl_str": "32:-:-:-:1"
           },
-          "cls": "OTHER",
+          "cls": "FALU",
           "src_file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
           "src_line": 24,
           "inlined_chain": [
@@ -7102,7 +7102,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:-:-:1"
           },
-          "cls": "OTHER",
+          "cls": "FALU",
           "src_file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
           "src_line": 24,
           "inlined_chain": [
@@ -9021,7 +9021,7 @@
             ],
             "ctrl_str": "14:-:1:Y:0"
           },
-          "cls": "TMA",
+          "cls": "CTRL",
           "src_file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
           "src_line": 23,
           "inlined_chain": [
@@ -11556,7 +11556,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:1:Y:0"
           },
-          "cls": "TMA",
+          "cls": "CTRL",
           "src_file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
           "src_line": 23,
           "inlined_chain": [
@@ -11886,7 +11886,7 @@
             ],
             "ctrl_str": "02:-:-:-:1"
           },
-          "cls": "OTHER",
+          "cls": "FALU",
           "src_file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
           "src_line": 24,
           "inlined_chain": [
@@ -12068,7 +12068,7 @@
             ],
             "ctrl_str": "08:-:-:-:1"
           },
-          "cls": "OTHER",
+          "cls": "FALU",
           "src_file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
           "src_line": 24,
           "inlined_chain": [
@@ -12252,7 +12252,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:-:-:1"
           },
-          "cls": "OTHER",
+          "cls": "FALU",
           "src_file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
           "src_line": 24,
           "inlined_chain": [
@@ -12654,7 +12654,7 @@
             ],
             "ctrl_str": "02:-:-:-:1"
           },
-          "cls": "OTHER",
+          "cls": "FALU",
           "src_file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
           "src_line": 24,
           "inlined_chain": [
@@ -13342,7 +13342,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:1:Y:0"
           },
-          "cls": "TMA",
+          "cls": "CTRL",
           "src_file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
           "src_line": 23,
           "inlined_chain": [
@@ -14401,7 +14401,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:-:-:2"
           },
-          "cls": "OTHER",
+          "cls": "SYNC",
           "src_file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
           "src_line": 23,
           "inlined_chain": [
@@ -14547,7 +14547,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:1:-:-:1"
           },
-          "cls": "OTHER",
+          "cls": "SYNC",
           "src_file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
           "src_line": 23,
           "inlined_chain": [
@@ -16663,16 +16663,15 @@
         "yield_pct": 22.76,
         "class_counts": {
           "MOV/LDC": 64,
-          "CTRL": 48,
+          "CTRL": 53,
           "IALU": 176,
-          "SYNC": 86,
+          "SYNC": 90,
           "NOP": 12,
-          "OTHER": 15,
           "SMEM": 13,
-          "FALU": 28,
-          "TMA": 11,
+          "TC/MMA": 4,
+          "FALU": 36,
           "SFU": 2,
-          "TC/MMA": 2
+          "TMA": 7
         },
         "barrier_counts": {
           "wr": {
@@ -16730,7 +16729,12 @@
           "src_line": null,
           "inlined_chain": [],
           "ptx_line": null,
-          "live": {}
+          "live": {
+            "GPR": 129,
+            "PRED": 0,
+            "UGPR": 0,
+            "UPRED": 0
+          }
         },
         {
           "pc": 7328,
@@ -16756,7 +16760,12 @@
           "src_line": null,
           "inlined_chain": [],
           "ptx_line": null,
-          "live": {}
+          "live": {
+            "GPR": 130,
+            "PRED": 0,
+            "UGPR": 0,
+            "UPRED": 0
+          }
         },
         {
           "pc": 7344,
@@ -16782,11 +16791,26 @@
           "src_line": null,
           "inlined_chain": [],
           "ptx_line": null,
-          "live": {}
+          "live": {
+            "GPR": 130,
+            "PRED": 0,
+            "UGPR": 0,
+            "UPRED": 0
+          }
         }
       ],
-      "live_columns": [],
-      "peaks": {},
+      "live_columns": [
+        "GPR",
+        "PRED",
+        "UGPR",
+        "UPRED"
+      ],
+      "peaks": {
+        "GPR": 130,
+        "PRED": 0,
+        "UGPR": 0,
+        "UPRED": 0
+      },
       "summary": {
         "n_instrs": 3,
         "total_stall": 14,
@@ -16871,7 +16895,12 @@
           "src_line": null,
           "inlined_chain": [],
           "ptx_line": null,
-          "live": {}
+          "live": {
+            "GPR": 129,
+            "PRED": 0,
+            "UGPR": 0,
+            "UPRED": 0
+          }
         },
         {
           "pc": 7376,
@@ -16897,7 +16926,12 @@
           "src_line": null,
           "inlined_chain": [],
           "ptx_line": null,
-          "live": {}
+          "live": {
+            "GPR": 130,
+            "PRED": 0,
+            "UGPR": 0,
+            "UPRED": 0
+          }
         },
         {
           "pc": 7392,
@@ -16923,7 +16957,12 @@
           "src_line": null,
           "inlined_chain": [],
           "ptx_line": null,
-          "live": {}
+          "live": {
+            "GPR": 130,
+            "PRED": 0,
+            "UGPR": 0,
+            "UPRED": 0
+          }
         },
         {
           "pc": 7408,
@@ -16949,7 +16988,12 @@
           "src_line": null,
           "inlined_chain": [],
           "ptx_line": null,
-          "live": {}
+          "live": {
+            "GPR": 1,
+            "PRED": 0,
+            "UGPR": 0,
+            "UPRED": 0
+          }
         },
         {
           "pc": 7424,
@@ -17160,8 +17204,18 @@
           "live": {}
         }
       ],
-      "live_columns": [],
-      "peaks": {},
+      "live_columns": [
+        "GPR",
+        "PRED",
+        "UGPR",
+        "UPRED"
+      ],
+      "peaks": {
+        "GPR": 130,
+        "PRED": 0,
+        "UGPR": 0,
+        "UPRED": 0
+      },
       "summary": {
         "n_instrs": 12,
         "total_stall": 14,
@@ -19812,7 +19866,7 @@
           {
             "src": "BB15",
             "dst": ".L_x_25",
-            "is_backedge": true
+            "is_backedge": false
           },
           {
             "src": ".L_x_9",
@@ -19832,7 +19886,7 @@
           {
             "src": "BB16",
             "dst": ".L_x_26",
-            "is_backedge": true
+            "is_backedge": false
           },
           {
             "src": ".L_x_11",
@@ -19852,7 +19906,7 @@
           {
             "src": "BB17",
             "dst": ".L_x_27",
-            "is_backedge": true
+            "is_backedge": false
           },
           {
             "src": ".L_x_14",
@@ -19872,7 +19926,7 @@
           {
             "src": "BB18",
             "dst": ".L_x_28",
-            "is_backedge": true
+            "is_backedge": false
           },
           {
             "src": ".L_x_15",
@@ -19892,7 +19946,7 @@
           {
             "src": "BB19",
             "dst": ".L_x_29",
-            "is_backedge": true
+            "is_backedge": false
           },
           {
             "src": ".L_x_20",
@@ -19912,7 +19966,7 @@
           {
             "src": "BB20",
             "dst": ".L_x_30",
-            "is_backedge": true
+            "is_backedge": false
           },
           {
             "src": ".L_x_21",
@@ -19932,7 +19986,7 @@
           {
             "src": "BB21",
             "dst": ".L_x_19",
-            "is_backedge": true
+            "is_backedge": false
           }
         ]
       },

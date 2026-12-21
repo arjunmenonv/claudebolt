@@ -2458,7 +2458,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:1:-:1"
           },
-          "cls": "OTHER",
+          "cls": "SYNC",
           "src_file": "/workspace/cutlass/examples/python/CuTeDSL/blackwell/dense_gemm.py",
           "src_line": 693,
           "inlined_chain": [
@@ -2712,7 +2712,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:1:-:2"
           },
-          "cls": "OTHER",
+          "cls": "SYNC",
           "src_file": "/workspace/cutlass/examples/python/CuTeDSL/blackwell/dense_gemm.py",
           "src_line": 693,
           "inlined_chain": [
@@ -8775,7 +8775,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:-:-:1"
           },
-          "cls": "OTHER",
+          "cls": "CTRL",
           "src_file": "/workspace/cutlass/examples/python/CuTeDSL/blackwell/dense_gemm.py",
           "src_line": 806,
           "inlined_chain": [
@@ -9613,7 +9613,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:2:-:2"
           },
-          "cls": "OTHER",
+          "cls": "TC/MMA",
           "src_file": "/workspace/cutlass/examples/python/CuTeDSL/blackwell/dense_gemm.py",
           "src_line": 1017,
           "inlined_chain": [
@@ -10886,7 +10886,7 @@
             ],
             "ctrl_str": "46:-:1:-:2"
           },
-          "cls": "OTHER",
+          "cls": "TC/MMA",
           "src_file": "/workspace/cutlass/examples/python/CuTeDSL/blackwell/dense_gemm.py",
           "src_line": 1017,
           "inlined_chain": [
@@ -12159,7 +12159,7 @@
             ],
             "ctrl_str": "46:-:1:-:2"
           },
-          "cls": "OTHER",
+          "cls": "TC/MMA",
           "src_file": "/workspace/cutlass/examples/python/CuTeDSL/blackwell/dense_gemm.py",
           "src_line": 1017,
           "inlined_chain": [
@@ -13432,7 +13432,7 @@
             ],
             "ctrl_str": "46:-:1:-:2"
           },
-          "cls": "OTHER",
+          "cls": "TC/MMA",
           "src_file": "/workspace/cutlass/examples/python/CuTeDSL/blackwell/dense_gemm.py",
           "src_line": 1017,
           "inlined_chain": [
@@ -15577,7 +15577,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:-:-:2"
           },
-          "cls": "OTHER",
+          "cls": "SYNC",
           "src_file": "/workspace/cutlass/examples/python/CuTeDSL/blackwell/dense_gemm.py",
           "src_line": 832,
           "inlined_chain": [
@@ -15721,7 +15721,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:3:-:-:1"
           },
-          "cls": "OTHER",
+          "cls": "SYNC",
           "src_file": "/workspace/cutlass/examples/python/CuTeDSL/blackwell/dense_gemm.py",
           "src_line": 832,
           "inlined_chain": [
@@ -20382,14 +20382,13 @@
         "class_counts": {
           "MOV/LDC": 103,
           "IALU": 178,
-          "CTRL": 53,
+          "CTRL": 54,
           "TMA": 15,
-          "SYNC": 97,
+          "SYNC": 101,
           "NOP": 8,
           "FALU": 67,
-          "OTHER": 9,
           "SMEM": 25,
-          "TC/MMA": 4
+          "TC/MMA": 8
         },
         "barrier_counts": {
           "wr": {
@@ -20447,7 +20446,12 @@
           "src_line": null,
           "inlined_chain": [],
           "ptx_line": null,
-          "live": {}
+          "live": {
+            "GPR": 21,
+            "PRED": 0,
+            "UGPR": 0,
+            "UPRED": 0
+          }
         },
         {
           "pc": 8960,
@@ -20473,7 +20477,12 @@
           "src_line": null,
           "inlined_chain": [],
           "ptx_line": null,
-          "live": {}
+          "live": {
+            "GPR": 22,
+            "PRED": 0,
+            "UGPR": 0,
+            "UPRED": 0
+          }
         },
         {
           "pc": 8976,
@@ -20499,11 +20508,26 @@
           "src_line": null,
           "inlined_chain": [],
           "ptx_line": null,
-          "live": {}
+          "live": {
+            "GPR": 22,
+            "PRED": 0,
+            "UGPR": 0,
+            "UPRED": 0
+          }
         }
       ],
-      "live_columns": [],
-      "peaks": {},
+      "live_columns": [
+        "GPR",
+        "PRED",
+        "UGPR",
+        "UPRED"
+      ],
+      "peaks": {
+        "GPR": 22,
+        "PRED": 0,
+        "UGPR": 0,
+        "UPRED": 0
+      },
       "summary": {
         "n_instrs": 3,
         "total_stall": 14,
@@ -20588,7 +20612,12 @@
           "src_line": null,
           "inlined_chain": [],
           "ptx_line": null,
-          "live": {}
+          "live": {
+            "GPR": 21,
+            "PRED": 0,
+            "UGPR": 0,
+            "UPRED": 0
+          }
         },
         {
           "pc": 9008,
@@ -20614,7 +20643,12 @@
           "src_line": null,
           "inlined_chain": [],
           "ptx_line": null,
-          "live": {}
+          "live": {
+            "GPR": 22,
+            "PRED": 0,
+            "UGPR": 0,
+            "UPRED": 0
+          }
         },
         {
           "pc": 9024,
@@ -20640,7 +20674,12 @@
           "src_line": null,
           "inlined_chain": [],
           "ptx_line": null,
-          "live": {}
+          "live": {
+            "GPR": 22,
+            "PRED": 0,
+            "UGPR": 0,
+            "UPRED": 0
+          }
         },
         {
           "pc": 9040,
@@ -20666,7 +20705,12 @@
           "src_line": null,
           "inlined_chain": [],
           "ptx_line": null,
-          "live": {}
+          "live": {
+            "GPR": 1,
+            "PRED": 0,
+            "UGPR": 0,
+            "UPRED": 0
+          }
         },
         {
           "pc": 9056,
@@ -20929,8 +20973,18 @@
           "live": {}
         }
       ],
-      "live_columns": [],
-      "peaks": {},
+      "live_columns": [
+        "GPR",
+        "PRED",
+        "UGPR",
+        "UPRED"
+      ],
+      "peaks": {
+        "GPR": 22,
+        "PRED": 0,
+        "UGPR": 0,
+        "UPRED": 0
+      },
       "summary": {
         "n_instrs": 14,
         "total_stall": 14,
@@ -23677,7 +23731,7 @@
           {
             "src": "BB20",
             "dst": ".L_x_31",
-            "is_backedge": true
+            "is_backedge": false
           },
           {
             "src": ".L_x_11",
@@ -23697,7 +23751,7 @@
           {
             "src": "BB21",
             "dst": ".L_x_10",
-            "is_backedge": true
+            "is_backedge": false
           },
           {
             "src": ".L_x_13",
@@ -23717,7 +23771,7 @@
           {
             "src": "BB22",
             "dst": ".L_x_12",
-            "is_backedge": true
+            "is_backedge": false
           },
           {
             "src": ".L_x_16",
@@ -23737,7 +23791,7 @@
           {
             "src": "BB23",
             "dst": ".L_x_35",
-            "is_backedge": true
+            "is_backedge": false
           },
           {
             "src": ".L_x_24",
@@ -23757,7 +23811,7 @@
           {
             "src": "BB24",
             "dst": ".L_x_37",
-            "is_backedge": true
+            "is_backedge": false
           },
           {
             "src": ".L_x_25",
@@ -23777,7 +23831,7 @@
           {
             "src": "BB25",
             "dst": ".L_x_39",
-            "is_backedge": true
+            "is_backedge": false
           },
           {
             "src": ".L_x_26",
@@ -23797,7 +23851,7 @@
           {
             "src": "BB26",
             "dst": ".L_x_41",
-            "is_backedge": true
+            "is_backedge": false
           },
           {
             "src": ".L_x_27",
@@ -23817,7 +23871,7 @@
           {
             "src": "BB27",
             "dst": ".L_x_43",
-            "is_backedge": true
+            "is_backedge": false
           },
           {
             "src": ".L_x_28",
@@ -23837,7 +23891,7 @@
           {
             "src": "BB28",
             "dst": ".L_x_45",
-            "is_backedge": true
+            "is_backedge": false
           }
         ]
       },

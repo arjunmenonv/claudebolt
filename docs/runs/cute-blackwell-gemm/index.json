@@ -42,8 +42,309 @@
     "sass.json",
     "sources.json",
     "sources/2ba2b57c_dense_gemm.py",
+    "sources/3627ffce_cute_blackwell_gemm.py",
+    "sources/c42cff1d_typing_extensions.py",
     "stage_final.cute",
     "stage_final.ptx",
     "stage_final.sass"
+  ],
+  "pass_meta": [
+    {
+      "filename": "001_cute_CuteRemoveStaticArgs.mlir",
+      "order": 1,
+      "level": "cute",
+      "pass_name": "CuteRemoveStaticArgs",
+      "scope": "",
+      "changed": true,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "002_cute_MaterializeTmaMulticast.mlir",
+      "order": 2,
+      "level": "cute",
+      "pass_name": "MaterializeTmaMulticast",
+      "scope": "",
+      "changed": false,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "003_cute_SoftwarePipeline.mlir",
+      "order": 3,
+      "level": "cute",
+      "pass_name": "SoftwarePipeline",
+      "scope": "",
+      "changed": false,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "004_cute_CuteDesugar.mlir",
+      "order": 4,
+      "level": "cute",
+      "pass_name": "CuteDesugar",
+      "scope": "",
+      "changed": true,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "005_cute_PropagateDivbyThroughControlFlow.mlir",
+      "order": 5,
+      "level": "cute",
+      "pass_name": "PropagateDivbyThroughControlFlow",
+      "scope": "",
+      "changed": false,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "006_cute_InferKernelSmemUsage.mlir",
+      "order": 6,
+      "level": "cute",
+      "pass_name": "InferKernelSmemUsage",
+      "scope": "",
+      "changed": true,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "007_cute_LoopVectorize.mlir",
+      "order": 7,
+      "level": "cute",
+      "pass_name": "LoopVectorize",
+      "scope": "",
+      "changed": false,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "008_cute_CuteExpandOps.mlir",
+      "order": 8,
+      "level": "cute",
+      "pass_name": "CuteExpandOps",
+      "scope": "",
+      "changed": true,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "009_cute_CuteFoldStatic.mlir",
+      "order": 9,
+      "level": "cute",
+      "pass_name": "CuteFoldStatic",
+      "scope": "",
+      "changed": true,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "010_cute_InsertRangeForThreadids.mlir",
+      "order": 10,
+      "level": "cute",
+      "pass_name": "InsertRangeForThreadids",
+      "scope": "",
+      "changed": true,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "011_cute_HoistSpeculatableFromScfIf.mlir",
+      "order": 11,
+      "level": "cute",
+      "pass_name": "HoistSpeculatableFromScfIf",
+      "scope": "",
+      "changed": false,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "012_cute_Canonicalize.mlir",
+      "order": 12,
+      "level": "cute",
+      "pass_name": "Canonicalize",
+      "scope": "",
+      "changed": true,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "013_cute_Cse.mlir",
+      "order": 13,
+      "level": "cute",
+      "pass_name": "Cse",
+      "scope": "",
+      "changed": true,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "014_cute_EliminateUnnecessarySync.mlir",
+      "order": 14,
+      "level": "cute",
+      "pass_name": "EliminateUnnecessarySync",
+      "scope": "",
+      "changed": false,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "015_cute_nvgpu_NvgpuOptimization.mlir",
+      "order": 15,
+      "level": "cute_nvgpu",
+      "pass_name": "NvgpuOptimization",
+      "scope": "",
+      "changed": false,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "016_cute_nvgpu_ConvertCuteTypesInScfOps.mlir",
+      "order": 16,
+      "level": "cute_nvgpu",
+      "pass_name": "ConvertCuteTypesInScfOps",
+      "scope": "",
+      "changed": true,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "017_cute_nvgpu_ConvertCuteToCore.mlir",
+      "order": 17,
+      "level": "cute_nvgpu",
+      "pass_name": "ConvertCuteToCore",
+      "scope": "",
+      "changed": true,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "018_cute_nvgpu_ReconcileUnrealizedCasts.mlir",
+      "order": 18,
+      "level": "cute_nvgpu",
+      "pass_name": "ReconcileUnrealizedCasts",
+      "scope": "",
+      "changed": true,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "019_cute_nvgpu_LoopInvariantCodeMotion.mlir",
+      "order": 19,
+      "level": "cute_nvgpu",
+      "pass_name": "LoopInvariantCodeMotion",
+      "scope": "",
+      "changed": true,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "020_cute_nvgpu_DumpIketCfg.mlir",
+      "order": 20,
+      "level": "cute_nvgpu",
+      "pass_name": "DumpIketCfg",
+      "scope": "",
+      "changed": false,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "021_cute_nvgpu_StrengthReduction.mlir",
+      "order": 21,
+      "level": "cute_nvgpu",
+      "pass_name": "StrengthReduction",
+      "scope": "",
+      "changed": true,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "022_nvvm_CudaComputeTarget.mlir",
+      "order": 22,
+      "level": "nvvm",
+      "pass_name": "CudaComputeTarget",
+      "scope": "",
+      "changed": true,
+      "pipeline": "codegen"
+    },
+    {
+      "filename": "023_nvvm_ConvertFastmathOps.mlir",
+      "order": 23,
+      "level": "nvvm",
+      "pass_name": "ConvertFastmathOps",
+      "scope": "",
+      "changed": false,
+      "pipeline": "codegen"
+    },
+    {
+      "filename": "024_nvvm_StripIketOps.mlir",
+      "order": 24,
+      "level": "nvvm",
+      "pass_name": "StripIketOps",
+      "scope": "",
+      "changed": false,
+      "pipeline": "codegen"
+    },
+    {
+      "filename": "025_nvvm_CoreToArith.mlir",
+      "order": 25,
+      "level": "nvvm",
+      "pass_name": "CoreToArith",
+      "scope": "",
+      "changed": false,
+      "pipeline": "codegen"
+    },
+    {
+      "filename": "026_nvvm_CoreToLlvmPrepare.mlir",
+      "order": 26,
+      "level": "nvvm",
+      "pass_name": "CoreToLlvmPrepare",
+      "scope": "",
+      "changed": true,
+      "pipeline": "codegen"
+    },
+    {
+      "filename": "027_nvvm_ConvertScfToCf.mlir",
+      "order": 27,
+      "level": "nvvm",
+      "pass_name": "ConvertScfToCf",
+      "scope": "",
+      "changed": true,
+      "pipeline": "codegen"
+    },
+    {
+      "filename": "028_nvvm_StoreGpuLaunchAttribute.mlir",
+      "order": 28,
+      "level": "nvvm",
+      "pass_name": "StoreGpuLaunchAttribute",
+      "scope": "",
+      "changed": false,
+      "pipeline": "codegen"
+    },
+    {
+      "filename": "029_nvvm_OneShotConvertToLlvm.mlir",
+      "order": 29,
+      "level": "nvvm",
+      "pass_name": "OneShotConvertToLlvm",
+      "scope": "",
+      "changed": true,
+      "pipeline": "codegen"
+    },
+    {
+      "filename": "030_nvvm_StoreGpuLaunchAttribute.mlir",
+      "order": 30,
+      "level": "nvvm",
+      "pass_name": "StoreGpuLaunchAttribute",
+      "scope": "",
+      "changed": false,
+      "pipeline": "codegen"
+    },
+    {
+      "filename": "031_nvvm_Canonicalize.mlir",
+      "order": 31,
+      "level": "nvvm",
+      "pass_name": "Canonicalize",
+      "scope": "",
+      "changed": true,
+      "pipeline": "codegen"
+    },
+    {
+      "filename": "032_nvvm_Cse.mlir",
+      "order": 32,
+      "level": "nvvm",
+      "pass_name": "Cse",
+      "scope": "",
+      "changed": true,
+      "pipeline": "codegen"
+    },
+    {
+      "filename": "033_nvvm_ReconcileUnrealizedCasts.mlir",
+      "order": 33,
+      "level": "nvvm",
+      "pass_name": "ReconcileUnrealizedCasts",
+      "scope": "",
+      "changed": true,
+      "pipeline": "codegen"
+    }
   ]
 }

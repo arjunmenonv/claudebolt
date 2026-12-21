@@ -280,8 +280,8 @@ flowchart TD
 
 ### 4.4 Resource & Occupancy Models (`claudebolt/resources.py`, 932L)
 - Discriminated by `"vendor"`:
-  - **`"amd"`**: parses `.amdgpu_metadata` (`VGPR`, `AGPR`, `SGPR`, static `LDS`, `scratch`, spills) and derives per-WGP occupancy using `HwLimits` (default `gfx1201`, 4 SIMDs, 1536 VGPRs/SIMD, 128 KiB LDS, wave32).
-  - **`"nvidia"`**: parses `cuobjdump -res-usage` and `ptxas -v2`, merges `peak_live_gpr`/`peak_live_ugpr`/`peak_live_pred` from `sass.json`, and derives per-SM occupancy via `NvHwLimits` (`sm_80`..`sm_121a`).
+  - **`"amd"`**: parses `.amdgpu_metadata` (`VGPR`, `AGPR`, `SGPR`, static `LDS`, `scratch`, spills) and derives per-WGP occupancy using `HwLimits` (explicit entries for `gfx90a`, `gfx942`, `gfx1030`, `gfx1100`, `gfx1200`, `gfx1201`; emits `unknown_arch_limits` warning on fallback).
+  - **`"nvidia"`**: parses `cuobjdump -res-usage` and `ptxas -v2`, reads PTX `.reqntid`/`.maxntid` and `.extern .shared` hints (plus `dynamicSmemBytes` from CuTe MLIR / Triton metadata when available), merges `peak_live_gpr`/`peak_live_ugpr`/`peak_live_pred` from `sass.json`, and derives per-SM occupancy via `NvHwLimits` (`sm_80`..`sm_121a`).
 
 ### 4.5 AMD Static Analysis & Run Pruning
 - `claudebolt/mca.py` (526L): extracts `# LLVM-MCA-BEGIN/-END` regions (or largest back-edge loop heuristic), runs `llvm-mca`, returns structured `{"available": false, ...}` on missing scheduling models.
@@ -391,8 +391,8 @@ Pure-stdlib auditor run with `--strict` on real compiled runs (catches silent pa
 | `viewer_self_contained` | Zero external `http(s)://` `src`/`href` attributes and valid `window.__CB__` JSON inside `viewer.html` |
 
 ### 6.2 Two-Tier Testing & CI
-- **Unit tests (`make test` / `pytest -q -m "not integration"`):** 520 hermetic tests on checked-in real tool fixtures under `tests/fixtures/` (AMD + NVIDIA). Runs on Python 3.11 & 3.12 in `.github/workflows/ci.yml` alongside `docs/index.html` zero-CDN and Node 22 JS syntax validation.
-- **Integration tests (`./cuda.sh pytest -q`):** compiles real kernels (`examples/cutile_add.py`, `examples/cute_add.py`, `examples/triton_tileir_add.py`) offline with no GPU, generates `viewer.html`, and runs `scripts/audit_run.py --strict` on each. (524 collected, 0 failed, 4 AMD/ROCm integration tests auto-skipped inside the NVIDIA container.)
+- **Unit tests (`make test` / `pytest -q -m "not integration"`):** 529 hermetic test cases on checked-in real tool fixtures under `tests/fixtures/` (AMD + NVIDIA). Runs on Python 3.11 & 3.12 in `.github/workflows/ci.yml` alongside `docs/index.html` zero-CDN and Node JS syntax validation.
+- **Integration tests (`./cuda.sh pytest -q`):** compiles real kernels (`examples/cutile_add.py`, `examples/cute_add.py`, `examples/triton_tileir_add.py`) offline with no GPU, generates `viewer.html`, and runs `scripts/audit_run.py --strict` on each. (4 AMD/ROCm integration tests auto-skip inside the NVIDIA container.)
 
 ### 6.3 Code Review Reading Order & Subtle Invariants
 

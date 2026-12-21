@@ -25,5 +25,115 @@
     "stage_final.cutile",
     "stage_final.sass",
     "stage_final.tileir"
+  ],
+  "pass_meta": [
+    {
+      "filename": "001_cutile_EliminateAssignOps.cutile",
+      "order": 1,
+      "level": "cutile",
+      "pass_name": "EliminateAssignOps",
+      "scope": "",
+      "changed": true,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "002_cutile_LowerForWithReturn.cutile",
+      "order": 2,
+      "level": "cutile",
+      "pass_name": "LowerForWithReturn",
+      "scope": "",
+      "changed": false,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "003_cutile_LowerForWithBreak.cutile",
+      "order": 3,
+      "level": "cutile",
+      "pass_name": "LowerForWithBreak",
+      "scope": "",
+      "changed": false,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "004_cutile_DeadCodeElimination.cutile",
+      "order": 4,
+      "level": "cutile",
+      "pass_name": "DeadCodeElimination",
+      "scope": "",
+      "changed": true,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "005_cutile_MaterializeConstants.cutile",
+      "order": 5,
+      "level": "cutile",
+      "pass_name": "MaterializeConstants",
+      "scope": "",
+      "changed": true,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "006_cutile_PropagateDivBy.cutile",
+      "order": 6,
+      "level": "cutile",
+      "pass_name": "PropagateDivBy",
+      "scope": "",
+      "changed": true,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "007_cutile_TokenOrder.cutile",
+      "order": 7,
+      "level": "cutile",
+      "pass_name": "TokenOrder",
+      "scope": "",
+      "changed": true,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "008_cutile_RewritePatterns.cutile",
+      "order": 8,
+      "level": "cutile",
+      "pass_name": "RewritePatterns",
+      "scope": "",
+      "changed": false,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "009_cutile_HoistLoopInvariants.cutile",
+      "order": 9,
+      "level": "cutile",
+      "pass_name": "HoistLoopInvariants",
+      "scope": "",
+      "changed": true,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "010_cutile_SplitLoops.cutile",
+      "order": 10,
+      "level": "cutile",
+      "pass_name": "SplitLoops",
+      "scope": "",
+      "changed": false,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "011_cutile_DeadCodeElimination.cutile",
+      "order": 11,
+      "level": "cutile",
+      "pass_name": "DeadCodeElimination",
+      "scope": "",
+      "changed": true,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "012_tileir_LowerToTileIR.mlir",
+      "order": 12,
+      "level": "tileir",
+      "pass_name": "LowerToTileIR",
+      "scope": "",
+      "changed": true,
+      "pipeline": "target-ir"
+    }
   ]
 }

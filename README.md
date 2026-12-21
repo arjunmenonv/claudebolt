@@ -19,10 +19,10 @@ notes), **N/A** = vendor-specific tab hidden for the other vendor.
 
 | Tab / feature | HIP/C++ (AMD) | Triton (AMD) | Triton (NVIDIA) | cuTile (NVIDIA) | CuTe-DSL (NVIDIA) | Triton-TileIR (NVIDIA) |
 |---|---|---|---|---|---|---|
-| IR pass viewer (**Passes**, diff) | Yes (LLVM IR + MIR) | Yes (ttir, ttgir, llir, llvm, mir) | Yes | Yes (11 cuTile + TileIR) | Yes (CuTe / NVGPU / NVVM MLIR) | Yes (TTIR + TileIR) |
+| IR pass viewer (**Passes**, diff) | Yes (LLVM IR + MIR) | Yes (ttir, ttgir, llir, llvm, mir) | Yes | Yes (11 cuTile + TileIR) | Yes (CuTe / NVGPU / NVVM MLIR) | Yes (TileIR; TTIR with `--all-phases`) |
 | Final IR / asm / binary (**Stages**) | Yes (`.ll`, `.s`, `llvm-objdump`) | Yes (GCN) | Yes (PTX, SASS) | Yes (cuTile, TileIR, SASS) | Yes (CuTe, PTX, SASS) | Yes (TTIR, TileIR, SASS) |
 | **Source** (per-line instruction counts) | Yes | Yes | Yes | Yes | Yes | Yes |
-| **Correlate** (3-pane bidirectional) | Yes (`Src ↔ LLVM ↔ GCN`) | Yes (`Src ↔ LLVM ↔ GCN`) | Yes (`Src ↔ PTX ↔ SASS`) | Yes (`Src ↔ TileIR ↔ SASS`) | Yes (`Src ↔ PTX ↔ SASS`) | Yes (`Src ↔ TileIR ↔ SASS`) |
+| **Correlate** (3-pane bidirectional) | Yes (`Src ↔ LLVM ↔ GCN`) | Yes (`Src ↔ LLVM ↔ GCN`) | Yes (`Src ↔ PTX ↔ SASS`) | Partial (`Src ↔ SASS`; TileIR lacks `#loc`) | Yes (`Src ↔ PTX ↔ SASS`) | Yes (`Src ↔ TileIR ↔ SASS`) |
 | **SASS Control** (`parseCtrl` + BB CFG) | N/A | N/A | Yes | Yes | Yes | Yes |
 | **Resources** (regs, spills, occupancy) | Yes (WGP) | Yes (WGP) | Yes (SM + Liveness SVG) | Yes (SM + Liveness SVG + Remarks) | Yes (SM + Liveness SVG) | Yes (SM + Liveness SVG + Remarks) |
 | **MCA** (`llvm-mca`, region markers) | Yes | Yes | N/A | N/A | N/A | N/A |
@@ -417,7 +417,7 @@ artifacts/
     ├── stage_final.disasm     AMD: llvm-objdump of the code object
     ├── stage_final.mca        AMD: llvm-mca report
     ├── stage_final.cutile     NVIDIA cuTile: final cuTile IR
-    ├── stage_final.cute       NVIDIA CuTe-DSL: final CuTe MLIR
+    ├── stage_final.cute       NVIDIA CuTe-DSL: initial CuTe MLIR (with debug info when available)
     ├── stage_final.tileir     NVIDIA TileIR: final TileIR MLIR
     ├── stage_final.ptx        NVIDIA: final PTX
     ├── stage_final.sass       NVIDIA: nvdisasm -c -gi -gp -hex disassembly

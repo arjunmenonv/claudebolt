@@ -20,5 +20,70 @@
     "stage_final.sass",
     "stage_final.tileir",
     "stage_final.ttir"
+  ],
+  "pass_meta": [
+    {
+      "filename": "016_tileir_RewriteAssumeWithCudaTile.mlir",
+      "order": 16,
+      "level": "tileir",
+      "pass_name": "RewriteAssumeWithCudaTile",
+      "scope": "builtin.module",
+      "changed": false,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "017_tileir_ConvertTritonToCudaTile.mlir",
+      "order": 17,
+      "level": "tileir",
+      "pass_name": "ConvertTritonToCudaTile",
+      "scope": "builtin.module",
+      "changed": true,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "018_tileir_Inliner.mlir",
+      "order": 18,
+      "level": "tileir",
+      "pass_name": "Inliner",
+      "scope": "builtin.module",
+      "changed": false,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "019_tileir_Canonicalizer.mlir",
+      "order": 19,
+      "level": "tileir",
+      "pass_name": "Canonicalizer",
+      "scope": "@matmul_kernel",
+      "changed": false,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "020_tileir_AutoGenMemoryToken.mlir",
+      "order": 20,
+      "level": "tileir",
+      "pass_name": "AutoGenMemoryToken",
+      "scope": "@matmul_kernel",
+      "changed": false,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "021_tileir_FuseFMAPass.mlir",
+      "order": 21,
+      "level": "tileir",
+      "pass_name": "FuseFMAPass",
+      "scope": "@matmul_kernel",
+      "changed": false,
+      "pipeline": "target-ir"
+    },
+    {
+      "filename": "022_tileir_SynthesizeDebugInfoScopesPass.mlir",
+      "order": 22,
+      "level": "tileir",
+      "pass_name": "SynthesizeDebugInfoScopesPass",
+      "scope": "@cuda_tile_module",
+      "changed": false,
+      "pipeline": "target-ir"
+    }
   ]
 }

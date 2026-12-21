@@ -20,7 +20,7 @@
     "sass"
   ],
   "n_passes": 12,
-  "timestamp": "20261221_115021",
+  "timestamp": "20261221_153758",
   "meta": {
     "source": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
     "base_dir": "/workspace/claudebolt/claudebolt/examples",
@@ -32,9 +32,8 @@
       "tiled_gemm"
     ],
     "exit_status": 0,
-    "tileir_file": "/tmp/claudebolt-cutile-4wwzuxk7/tileir/tiled_gemm.cutile_gemm.ln22.luw32pfp.tileir",
-    "bytecode_file": "/tmp/claudebolt-cutile-4wwzuxk7/bc/tiled_gemm.cutile_gemm.ln22.f_n00kn9.tileirbc",
-    "tileiras_debug_available": true,
+    "tileir_file": "/tmp/claudebolt-cutile-2fgt7w9a/tileir/tiled_gemm.cutile_gemm.ln22.288nucpv.tileir",
+    "bytecode_file": "/tmp/claudebolt-cutile-2fgt7w9a/bc/tiled_gemm.cutile_gemm.ln22.3z8nsz_q.tileirbc",
     "tool_versions": {
       "tileiras": "13.5, V13.5.37",
       "nvdisasm": "13.5, V13.5.37",

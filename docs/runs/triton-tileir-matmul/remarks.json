@@ -1,6 +1,28 @@
 [
   {
     "kind": "Passed",
+    "pass": "Hints",
+    "name": "RemarkHint",
+    "function": "matmul_kernel",
+    "debug_loc": {
+      "file": "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py",
+      "line": 30,
+      "column": 20
+    },
+    "remark_id": 2,
+    "remark": "OptimizationHint used latency",
+    "reasons": [],
+    "args": [
+      {
+        "RemarkId": "2"
+      },
+      {
+        "Remark": "OptimizationHint used latency"
+      }
+    ]
+  },
+  {
+    "kind": "Passed",
     "pass": "Tensor-core",
     "name": "RemarkTensorCoreMMA",
     "function": "matmul_kernel",
@@ -27,28 +49,6 @@
       },
       {
         "NumCTAs": "1"
-      }
-    ]
-  },
-  {
-    "kind": "Passed",
-    "pass": "Hints",
-    "name": "RemarkHint",
-    "function": "matmul_kernel",
-    "debug_loc": {
-      "file": "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py",
-      "line": 30,
-      "column": 20
-    },
-    "remark_id": 2,
-    "remark": "OptimizationHint used latency",
-    "reasons": [],
-    "args": [
-      {
-        "RemarkId": "2"
-      },
-      {
-        "Remark": "OptimizationHint used latency"
       }
     ]
   }

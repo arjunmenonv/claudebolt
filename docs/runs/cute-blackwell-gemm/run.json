@@ -18,7 +18,7 @@
     "sass"
   ],
   "n_passes": 33,
-  "timestamp": "20261221_115023",
+  "timestamp": "20261221_153800",
   "meta": {
     "source": "/workspace/claudebolt/claudebolt/examples/cute_blackwell_gemm.py",
     "base_dir": "/workspace/claudebolt/claudebolt/examples",
@@ -38,8 +38,20 @@
     "cute_files": {
       "cubin": "cutlass___call___dense_gemmDenseGemmKernel_object_at__FakeTensorFloat16102410241102411048576_FakeTensorFloat16102410241102411048576_FakeTensorFloat16102410241102411048576_FakeStrea.sm_100a.cubin",
       "ptx": "cutlass___call___dense_gemmDenseGemmKernel_object_at__FakeTensorFloat16102410241102411048576_FakeTensorFloat16102410241102411048576_FakeTensorFloat16102410241102411048576_FakeStrea.sm_100a.ptx",
-      "mlir": "cute_dsl_cutlass___call___dense_gemmDenseGemmKernel_object_at__FakeTensorFloat16102410241102411048576_FakeTensorFloat16102410241102411048576_FakeTensorFloat16102410241102411048576_FakeStrea_clean.mlir"
+      "mlir": "cute_dsl_cutlass___call___dense_gemmDenseGemmKernel_object_at__FakeTensorFloat16102410241102411048576_FakeTensorFloat16102410241102411048576_FakeTensorFloat16102410241102411048576_FakeStrea.mlir"
     },
+    "cute_skipped_passes": [
+      "int-range-optimizations",
+      "convert-vector-to-scf",
+      "arith-expand",
+      "convert-math-to-funcs",
+      "flatten-locs",
+      "legalize-llvm-types",
+      "expand-strided-metadata",
+      "optimize-llvm-for-backend",
+      "ensure-debug-info-scope-on-llvm-func"
+    ],
+    "cute_dump_diverged": true,
     "exit_status": 0
   }
 }

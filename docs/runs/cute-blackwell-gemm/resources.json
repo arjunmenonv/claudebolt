@@ -33,21 +33,23 @@
       "peak_live_pred": 4,
       "occupancy": {
         "arch": "sm_100a",
-        "block_threads": 256,
-        "warps_per_block": 8,
-        "block_lim_regs": 6,
-        "block_lim_smem": 228,
-        "block_lim_warps": 8,
+        "block_threads": 128,
+        "warps_per_block": 4,
+        "block_lim_regs": 12,
+        "block_lim_smem": 1,
+        "block_lim_warps": 16,
         "block_lim_blocks": 32,
-        "blocks_per_sm": 6,
-        "warps_per_sm": 48,
-        "occupancy_pct": 75.0,
+        "blocks_per_sm": 1,
+        "warps_per_sm": 4,
+        "occupancy_pct": 6.25,
         "limited_by": [
-          "regs"
+          "smem"
         ],
         "reg_cap": 255,
         "over_reg_cap": false
-      }
+      },
+      "dynamic_smem_bytes": 213120,
+      "shared_is_static_only": false
     }
   ],
   "warnings": [],
