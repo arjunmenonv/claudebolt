@@ -73,7 +73,8 @@ _NVDISASM_FILE_RE = re.compile(
     r'^\s*//##\s*File\s+"(?P<file>(?:[^"\\]|\\.)*)"\s*,\s*line\s+(?P<line>\d+)(?P<rest>.*)$'
 )
 _NVDISASM_INLINED_RE = re.compile(
-    r',\s*inlined\s+at\s+"(?P<file>(?:[^"\\]|\\.)*)"\s*,\s*line\s+(?P<line>\d+)'
+    r'\binlined\s+at\s+"(?P<file>(?:[^"\\]|\\.)*)"\s*,\s*line\s+(?P<line>\d+)',
+    re.IGNORECASE,
 )
 #: Actual SASS instruction line from `nvdisasm` (with or without `-hex`),
 #: e.g. `/*0000*/   LDC R1, c[0x0][0x37c] ;   /* 0x... */`
@@ -89,7 +90,7 @@ _MLIR_FILE_LOC_RE = re.compile(
 _MLIR_NAMED_LOC_RE = re.compile(r'^"(?:[^"\\]|\\.)*"\s*\((?P<inner>.*)\)\s*$')
 #: MLIR `#cuda_tile.di_loc<#loc7 in #di_subprogram>`
 _MLIR_CUDA_TILE_DILOC_RE = re.compile(
-    r"^#cuda_tile\.di_loc<\s*(?P<ref>#loc\w*)\s+in\s+[^>]+>$"
+    r"^#cuda_tile\.di_loc<\s*(?P<ref>#loc\w*)\s+in\s+.*>$"
 )
 #: MLIR attribute/type alias definition lines (skipped when annotating ops)
 _MLIR_DEF_LINE_RE = re.compile(r"^\s*[#!][A-Za-z0-9_.]+\s*=")
@@ -348,8 +349,12 @@ def annotate_ptx_lines(ptx_text: str) -> list[str | None]:
     for ln in ptx_text.split("\n"):
         m = _ASM_LOC_RE.match(ln)
         if m:
-            path = table.get(int(m.group("file")), f"<file {m.group('file')}>")
-            key = f"{path}:{m.group('line')}"
+            line_no = int(m.group("line"))
+            if line_no <= 0:
+                key = None
+            else:
+                path = table.get(int(m.group("file")), f"<file {m.group('file')}>")
+                key = f"{path}:{line_no}"
             out.append(None)
             continue
         out.append(key if _is_ptx_instruction(ln) else None)
@@ -398,6 +403,16 @@ def parse_nvdisasm_locations(sass_text: str) -> dict[int, dict[str, Any]]:
                     pending_src_chain.append(
                         {"file": inl.group("file"), "line": int(inl.group("line"))}
                     )
+            continue
+
+        if stripped.startswith("//##"):
+            target_chain = pending_src_chain if pending_src_chain else None
+            for inl in _NVDISASM_INLINED_RE.finditer(line):
+                entry = {"file": inl.group("file"), "line": int(inl.group("line"))}
+                if target_chain is not None:
+                    target_chain.append(entry)
+                elif current_src is not None:
+                    current_inlined_chain.append(entry)
             continue
 
         if _SASS_INSN_RE.match(line):
@@ -847,7 +862,7 @@ def build_correlation(
     preserving the shape of what was generated; `ll_total`/`s_total` record how
     many there really were.
     """
-    if sass_text:
+    if sass_text or ptx_text:
         return _build_nvidia_correlation(
             ptx_text=ptx_text,
             sass_text=sass_text,

@@ -74,7 +74,11 @@ def extract_mca_markers(
             (i for i, ln in enumerate(all_lines) if ln.strip().startswith(".amdgpu_metadata")),
             len(all_lines),
         )
-        labels = [(i, m.group("name")) for i, ln in enumerate(all_lines) if (m := _LABEL_RE.match(ln))]
+        labels = [
+            (i, m.group("name"))
+            for i, ln in enumerate(all_lines[:meta_at])
+            if (m := _LABEL_RE.match(ln))
+        ]
         starts = [i for i, name in labels if name == kernel]
         if starts:
             end = next(
@@ -87,12 +91,12 @@ def extract_mca_markers(
             lines = all_lines
     else:
         lines = asm_text.split("\n")
-    regions: list[tuple[str, str, dict[str, Any]]] = []
+    regions_with_span: list[tuple[int, int, str, str, dict[str, Any]]] = []
     stack: list[tuple[str, int]] = []  # (name, start_line_index)
     for i, ln in enumerate(lines):
         mb = _MCA_BEGIN_RE.search(ln)
         if mb:
-            stack.append((mb.group("name") or f"region_{len(regions)}", i))
+            stack.append((mb.group("name") or f"region_{len(regions_with_span)}", i))
             continue
         me = _MCA_END_RE.search(ln)
         if me and stack:
@@ -108,13 +112,16 @@ def extract_mca_markers(
                     continue
                 body_lines.append(stripped.split(";")[0].rstrip())
             body = "\n".join(body_lines) + ("\n" if body_lines else "")
-            regions.append((name, body, {
+            regions_with_span.append((start, i, name, body, {
                 "found": True,
                 "label": name,
                 "instructions": len(body_lines),
                 "kind": "mca-marker",
             }))
-    return regions
+    # Sort outer-first (start ascending, end descending) so nested BEGIN/END
+    # pairs put the enclosing region first rather than the innermost one.
+    regions_with_span.sort(key=lambda t: (t[0], -t[1]))
+    return [(name, body, info) for _, _, name, body, info in regions_with_span]
 
 
 def extract_kernel_body(asm_text: str, kernel: str | None = None) -> str:

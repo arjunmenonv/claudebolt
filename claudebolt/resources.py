@@ -46,6 +46,58 @@ class HwLimits:
 GFX1201 = HwLimits(name="gfx1201")
 
 _HW_LIMITS: dict[str, HwLimits] = {
+    "gfx90a": HwLimits(
+        name="gfx90a",
+        simds_per_wgp=4,
+        vgpr_per_simd=512,
+        vgpr_alloc_gran=8,
+        vgpr_per_thread_cap=256,
+        sgpr_per_simd=800,
+        sgpr_alloc_gran=16,
+        waves_per_simd=8,
+        lds_per_wgp=64 * 1024,
+        lds_alloc_gran=512,
+        wave_size=64,
+    ),
+    "gfx942": HwLimits(
+        name="gfx942",
+        simds_per_wgp=4,
+        vgpr_per_simd=512,
+        vgpr_alloc_gran=8,
+        vgpr_per_thread_cap=256,
+        sgpr_per_simd=800,
+        sgpr_alloc_gran=16,
+        waves_per_simd=8,
+        lds_per_wgp=64 * 1024,
+        lds_alloc_gran=512,
+        wave_size=64,
+    ),
+    "gfx1030": HwLimits(
+        name="gfx1030",
+        simds_per_wgp=4,
+        vgpr_per_simd=1024,
+        vgpr_alloc_gran=8,
+        vgpr_per_thread_cap=255,
+        sgpr_per_simd=800,
+        sgpr_alloc_gran=16,
+        waves_per_simd=16,
+        lds_per_wgp=128 * 1024,
+        lds_alloc_gran=512,
+        wave_size=32,
+    ),
+    "gfx1100": HwLimits(
+        name="gfx1100",
+        simds_per_wgp=4,
+        vgpr_per_simd=1536,
+        vgpr_alloc_gran=12,
+        vgpr_per_thread_cap=255,
+        sgpr_per_simd=800,
+        sgpr_alloc_gran=16,
+        waves_per_simd=16,
+        lds_per_wgp=128 * 1024,
+        lds_alloc_gran=512,
+        wave_size=32,
+    ),
     "gfx1200": HwLimits(name="gfx1200"),
     "gfx1201": GFX1201,
 }
@@ -380,6 +432,15 @@ def collect_resources(
         "kernels": [],
         "warnings": [],
     }
+    if arch and arch not in _HW_LIMITS:
+        payload["warnings"].append(
+            {
+                "kind": "unknown_arch_limits",
+                "kernel": "",
+                "text": f"no explicit hardware limits table for {arch!r}; "
+                "using gfx1201 (RDNA4, wave32) fallback for occupancy",
+            }
+        )
     if not kernels:
         payload["warnings"].append(
             {

@@ -422,16 +422,29 @@ def _trim_to_markers(r: dict[str, Any]) -> dict[str, Any]:
         return r
     order = r["schedule"] or [su["id"] for su in r["sus"]]
     pos = {su: i for i, su in enumerate(order)}
-    lo, hi = -1, len(order)
-    for m in r["markers"]:
-        p = pos.get(m["su"])
-        if p is None:
+    # Pair BEGIN/END markers with a stack in schedule order so two sequential
+    # pairs (BEGIN A ... END A ... BEGIN B ... END B) union their interiors
+    # instead of inverting lo > hi and dropping every SU.
+    marker_events = sorted(
+        ((pos[m["su"]], m["kind"]) for m in r["markers"] if m["su"] in pos),
+        key=lambda t: t[0],
+    )
+    depth = 0
+    keep_ids: set[int] = set()
+    for i, su in enumerate(order):
+        # Advance through any marker at this position
+        ev_kinds = [k for p, k in marker_events if p == i]
+        if ev_kinds:
+            for k in ev_kinds:
+                if k == "begin":
+                    depth += 1
+                else:
+                    depth = max(0, depth - 1)
             continue
-        if m["kind"] == "begin":
-            lo = max(lo, p)
-        else:
-            hi = min(hi, p)
-    keep_ids = {su for su, p in pos.items() if lo < p < hi}
+        if depth > 0:
+            keep_ids.add(su)
+    if not keep_ids:
+        return r
     if len(keep_ids) == len(r["sus"]):
         return r
     r = dict(r)
@@ -447,8 +460,20 @@ def _trim_to_markers(r: dict[str, Any]) -> dict[str, Any]:
 # Verification — does the debug schedule match the shipped asm?
 # ---------------------------------------------------------------------------
 
-def _mainloop_asm_opcodes(asm_text: str) -> list[str]:
-    out: list[str] = []
+def _mainloop_asm_opcodes(asm_text: str, kernel: str | None = None) -> list[str]:
+    if kernel:
+        from . import mca as mca_mod
+
+        markers = mca_mod.extract_mca_markers(asm_text, kernel=kernel)
+        if markers:
+            out: list[str] = []
+            for _, body, _ in markers:
+                for ln in body.split("\n"):
+                    s = ln.strip()
+                    if s and not s.startswith((".", ";", "//")) and not s.endswith(":"):
+                        out.append(s.split()[0].lower())
+            return out
+    out = []
     on = False
     for ln in asm_text.split("\n"):
         s = ln.strip()
@@ -466,7 +491,9 @@ def _mainloop_asm_opcodes(asm_text: str) -> list[str]:
     return out
 
 
-def verify_schedule(debug_asm_text: str, shipped_asm_text: str) -> dict[str, Any]:
+def verify_schedule(
+    debug_asm_text: str, shipped_asm_text: str, kernel: str | None = None
+) -> dict[str, Any]:
     """Gauge how far the assertions ``llc`` drifts from the release compiler.
 
     The pre-RA scheduler's SU list is *not* directly comparable to final
@@ -480,8 +507,8 @@ def verify_schedule(debug_asm_text: str, shipped_asm_text: str) -> dict[str, Any
     trustworthy; a low ratio tells the viewer to flag that direction as skewed.
     Returns ``{available, ratio, n_debug, n_shipped, method, note}``.
     """
-    shipped = _mainloop_asm_opcodes(shipped_asm_text)
-    debug = _mainloop_asm_opcodes(debug_asm_text)
+    shipped = _mainloop_asm_opcodes(shipped_asm_text, kernel=kernel)
+    debug = _mainloop_asm_opcodes(debug_asm_text, kernel=kernel)
     if not shipped or not debug:
         return {
             "available": False,
@@ -668,17 +695,30 @@ def run_llc(
         "-debug-only=machine-scheduler", *(extra_args or ()),
         str(ll_path), "-o", asm_path,
     ]
+    import threading
+
     proc = subprocess.Popen(
         cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
         text=True, bufsize=1,
     )
-    try:
+    regions_box: list[list[dict[str, Any]]] = [[]]
+
+    def _reader() -> None:
         assert proc.stderr is not None
-        regions = parse_trace(proc.stderr)
+        try:
+            regions_box[0] = parse_trace(proc.stderr)
+        except Exception:
+            regions_box[0] = []
+
+    t = threading.Thread(target=_reader, daemon=True)
+    t.start()
+    try:
         proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         proc.kill()
         proc.wait()
+    t.join(timeout=5)
+    regions = regions_box[0]
     debug_asm = ""
     try:
         debug_asm = Path(asm_path).read_text(errors="replace")
@@ -796,7 +836,10 @@ def build(
     meta: dict[str, Any] = {}
     run_json = run_dir / "run.json"
     if run_json.is_file():
-        meta = json.loads(run_json.read_text()).get("meta", {})
+        try:
+            meta = json.loads(run_json.read_text()).get("meta", {})
+        except json.JSONDecodeError:
+            meta = {}
     arch = arch or meta.get("flags", {}).get("arch") or "gfx1201"
 
     toolchain = toolchain_check(meta.get("flags", {}).get("compiler"), llc,
@@ -823,7 +866,8 @@ def build(
     asm_path = run_dir / "stage_final.s"
     if asm_path.is_file():
         shipped_asm = asm_path.read_text(errors="replace")
-    verification = verify_schedule(debug_asm, shipped_asm)
+    target_kernel = kept[0]["kernel"] if kept else None
+    verification = verify_schedule(debug_asm, shipped_asm, kernel=target_kernel)
 
     corr_keys: list[str] = []
     corr_path = run_dir / "correlation.json"

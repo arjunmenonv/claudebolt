@@ -142,6 +142,7 @@ def parse_compile_entry(entry: dict[str, Any], source: Path) -> ResolvedFlags:
     )
 
     src_real = os.path.realpath(str(source))
+    entry_dir = str(entry.get("directory", "."))
     i = 1
     seen_std = False
     while i < len(argv):
@@ -152,9 +153,14 @@ def parse_compile_entry(entry: dict[str, Any], source: Path) -> ResolvedFlags:
             continue
         if a in _DROP_EXACT or a.startswith(_DROP_PREFIX):
             continue
-        if a.startswith(("-o", "-MF", "-MT")) and len(a) > 2:
+        if a.startswith(("-MF", "-MT", "-MQ")) and len(a) > 3:
             continue
-        if os.path.realpath(a) == src_real or a.endswith((".o", ".obj")):
+        if a.startswith("-o") and len(a) > 2 and (
+            a.endswith((".o", ".obj", ".so", ".ll", ".s", ".out")) or "/" in a[2:]
+        ):
+            continue
+        a_path = a if os.path.isabs(a) else os.path.join(entry_dir, a)
+        if os.path.realpath(a_path) == src_real or a.endswith((".o", ".obj")):
             continue
         if a in ("-I", "-isystem", "-include", "-iquote", "-idirafter"):
             if i < len(argv):
@@ -225,7 +231,8 @@ def parse_project_config(path: Path, source: Path) -> ResolvedFlags:
 
     cfg = dict(data.get("claudebolt", data))
     for key, override in (cfg.get("sources") or {}).items():
-        if Path(key).name == Path(source).name or os.path.realpath(
+        has_dir = "/" in key or "\\" in key
+        if (not has_dir and Path(key).name == Path(source).name) or os.path.realpath(
             str(path.parent / key)
         ) == os.path.realpath(str(source)):
             cfg.update(override)
@@ -426,8 +433,9 @@ class HipLlvmBackend(Backend):
                     if written >= max_bytes:
                         truncated = True
                         break
-                    fh.write(chunk[: max_bytes - written])
-                    written += len(chunk)
+                    to_write = chunk[: max_bytes - written]
+                    fh.write(to_write)
+                    written += len(to_write)
                     if time.monotonic() > deadline:
                         truncated = True
                         log.append(f"pass dump stopped after the {timeout}s timeout")

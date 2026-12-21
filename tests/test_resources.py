@@ -133,8 +133,12 @@ def test_occupancy_flags_the_vgpr_encoding_cap():
 def test_hw_limits_lookup():
     assert R.hw_limits("gfx1201") is R.GFX1201
     assert R.hw_limits(None) is R.GFX1201
-    unknown = R.hw_limits("gfx942")
-    assert unknown.name == "gfx942"
+    cdna3 = R.hw_limits("gfx942")
+    assert cdna3.name == "gfx942"
+    assert cdna3.vgpr_per_simd == 512
+    assert cdna3.wave_size == 64
+    unknown = R.hw_limits("gfx9999")
+    assert unknown.name == "gfx9999"
     assert unknown.vgpr_per_simd == 1536  # falls back to the modelled defaults
 
 
@@ -266,3 +270,27 @@ def test_block_threads_override_beats_max_flat_workgroup_size(kernel_asm):
     assert default["block_threads"] == 1024  # .max_flat_workgroup_size
     assert override["block_threads"] == 64
     assert override["warps_per_block"] == 2
+
+
+def test_collect_resources_known_cdna_and_unknown_arch_warning():
+    asm_gfx942 = """\
+.amdgpu_metadata
+---
+amdhsa.target: amdgcn-amd-amdhsa--gfx942
+amdhsa.kernels:
+  - .name: my_k
+    .vgpr_count: 64
+    .sgpr_count: 32
+    .group_segment_fixed_size: 4096
+...
+.end_amdgpu_metadata
+"""
+    res = R.collect_resources(asm_gfx942)
+    assert res["limits"]["wave_size"] == 64
+    assert res["limits"]["vgpr_per_simd"] == 512
+    assert not any(w["kind"] == "unknown_arch_limits" for w in res["warnings"])
+
+    asm_unk = asm_gfx942.replace("gfx942", "gfx9999")
+    res_unk = R.collect_resources(asm_unk)
+    assert any(w["kind"] == "unknown_arch_limits" for w in res_unk["warnings"])
+

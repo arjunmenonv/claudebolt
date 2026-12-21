@@ -416,3 +416,18 @@ def test_build_correlation_nvidia_fans_out_inlined_sass():
     assert corr["map"]["/inc/helper.cuh:10"]["sass_total"] == 1
     assert corr["map"]["/src/k.cu:42"]["sass_total"] == 1
     assert corr["keys"][corr["sass_index"][2]] == "/inc/helper.cuh:10"
+
+
+def test_ptx_only_correlation_and_filters_line_zero():
+    ptx = """\
+.file 1 "/src/k.py"
+.loc 1 0 0
+    mov.u32 %r1, 0;
+.loc 1 12 4
+    add.f32 %f1, %f2, %f3;
+"""
+    corr = D.build_correlation(ptx_text=ptx)
+    assert "/src/k.py:12" in corr["map"]
+    assert "/src/k.py:0" not in corr["map"]
+    assert not any(k.endswith(":0") for k in corr["keys"])
+

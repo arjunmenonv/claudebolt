@@ -279,3 +279,19 @@ def test_run_mca_end_to_end(kernel_asm):
     assert r["available"] is True
     assert r["summary"]["instructions"] > 0
     assert "Iterations" in raw
+
+
+def test_extract_mca_markers_nested_outer_first():
+    asm = """\
+k:
+    # LLVM-MCA-BEGIN outer
+    v_add_f32 v0, v1, v2
+    # LLVM-MCA-BEGIN inner
+    v_mul_f32 v0, v0, v3
+    # LLVM-MCA-END inner
+    # LLVM-MCA-END outer
+.Lfunc_end0:
+"""
+    markers = mca.extract_mca_markers(asm, kernel="k")
+    assert [m[0] for m in markers] == ["outer", "inner"]
+

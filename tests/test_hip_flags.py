@@ -329,3 +329,39 @@ def test_backend_advertises_its_contract():
     assert b.ir_levels == ["llvm", "mir"]
     assert b.pass_dump_format == "llvm"
     assert b.level_ext["llvm"] == "ll"
+
+
+def test_parse_compile_entry_resolves_relative_source_against_directory(tmp_path):
+    sub = tmp_path / "src"
+    sub.mkdir()
+    k = sub / "k.cpp"
+    k.write_text("__global__ void k() {}\n")
+    entry = {
+        "directory": str(sub),
+        "file": "k.cpp",
+        "command": "hipcc -I inc -c k.cpp -o k.o",
+    }
+    flags = hb.parse_compile_entry(entry, k)
+    assert "k.cpp" not in flags.extra_flags
+    assert flags.includes == ["-I", "inc"]
+
+
+def test_parse_project_config_dir_qualified_override_not_basename(tmp_path):
+    cfg = tmp_path / "claudebolt.toml"
+    cfg.write_text("""\
+[claudebolt]
+arch = "gfx1201"
+opt_level = "-O3"
+
+[claudebolt.sources."dir_a/kernel.cpp"]
+opt_level = "-O1"
+""")
+    (tmp_path / "dir_a").mkdir()
+    (tmp_path / "dir_b").mkdir()
+    fa = tmp_path / "dir_a" / "kernel.cpp"
+    fb = tmp_path / "dir_b" / "kernel.cpp"
+    fa.write_text("")
+    fb.write_text("")
+    assert hb.parse_project_config(cfg, fa).opt_level == "-O1"
+    assert hb.parse_project_config(cfg, fb).opt_level == "-O3"
+

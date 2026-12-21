@@ -317,3 +317,53 @@ def test_kbb_header_accepts_ir_block_name_suffix():
         m = sch._KBB_RE.match(line)
         assert m and m["kernel"] == "kern" and m["bb"] == "5"
     assert not sch._KBB_RE.match("  kern:%bb.5")
+
+
+def test_trim_to_markers_sequential_pairs_keeps_both():
+    r = {
+        "sus": [{"id": i} for i in range(6)],
+        "edges": [],
+        "schedule": [0, 1, 2, 3, 4, 5],
+        "decisions": [],
+        "markers": [
+            {"kind": "begin", "name": "a", "su": 0},
+            {"kind": "end", "name": "a", "su": 2},
+            {"kind": "begin", "name": "b", "su": 3},
+            {"kind": "end", "name": "b", "su": 5},
+        ],
+    }
+    trimmed = sch._trim_to_markers(r)
+    assert [s["id"] for s in trimmed["sus"]] == [1, 4]
+
+
+def test_verify_schedule_scopes_to_target_kernel():
+    asm_a = """\
+k_a:
+    # LLVM-MCA-BEGIN mainloop
+    v_add_f32 v0, v1, v2
+    # LLVM-MCA-END mainloop
+.Lfunc_end0:
+k_b:
+    # LLVM-MCA-BEGIN mainloop
+    s_nop 0
+    s_nop 0
+    s_nop 0
+    # LLVM-MCA-END mainloop
+.Lfunc_end1:
+"""
+    asm_b = """\
+k_a:
+    # LLVM-MCA-BEGIN mainloop
+    v_add_f32 v0, v1, v2
+    # LLVM-MCA-END mainloop
+.Lfunc_end0:
+k_b:
+    # LLVM-MCA-BEGIN mainloop
+    v_mul_f32 v0, v1, v2
+    # LLVM-MCA-END mainloop
+.Lfunc_end1:
+"""
+    v = sch.verify_schedule(asm_a, asm_b, kernel="k_a")
+    assert v["available"] is True
+    assert v["ratio"] == 1.0
+
