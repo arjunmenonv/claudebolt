@@ -1,0 +1,45 @@
+{
+  "backend": "cute",
+  "kernel_name": "kernel_cutlass_kernel_dense_gemmDenseGemmKernel_object_at__TiledMMA_ThrLayoutVMNK11110000_PermutationMNK____MMAAtom_ThrID10_ShapeMNK12812816_TVLayoutA1128161281128_TVLayoutB1128161281128__0",
+  "ir_levels": [
+    "cute",
+    "cute_nvgpu",
+    "nvvm"
+  ],
+  "pass_dump_format": "mlir",
+  "level_ext": {
+    "cute": "mlir",
+    "cute_nvgpu": "mlir",
+    "nvvm": "mlir"
+  },
+  "stages": [
+    "cute",
+    "ptx",
+    "sass"
+  ],
+  "n_passes": 33,
+  "timestamp": "20261221_115023",
+  "meta": {
+    "source": "/workspace/claudebolt/claudebolt/examples/cute_blackwell_gemm.py",
+    "base_dir": "/workspace/claudebolt/claudebolt/examples",
+    "source_roots": [
+      "/workspace/claudebolt/claudebolt/examples"
+    ],
+    "arch": "sm_100a",
+    "kernels_compiled": [
+      "cutlass___call___dense_gemmDenseGemmKernel_object_at__FakeTensorFloat16102410241102411048576_FakeTensorFloat16102410241102411048576_FakeTensorFloat16102410241102411048576_FakeStrea"
+    ],
+    "tool_versions": {
+      "nvdisasm": "13.5, V13.5.37",
+      "cuobjdump": "13.5, V13.5.37",
+      "ptxas": "13.5, V13.5.37"
+    },
+    "source_regions": [],
+    "cute_files": {
+      "cubin": "cutlass___call___dense_gemmDenseGemmKernel_object_at__FakeTensorFloat16102410241102411048576_FakeTensorFloat16102410241102411048576_FakeTensorFloat16102410241102411048576_FakeStrea.sm_100a.cubin",
+      "ptx": "cutlass___call___dense_gemmDenseGemmKernel_object_at__FakeTensorFloat16102410241102411048576_FakeTensorFloat16102410241102411048576_FakeTensorFloat16102410241102411048576_FakeStrea.sm_100a.ptx",
+      "mlir": "cute_dsl_cutlass___call___dense_gemmDenseGemmKernel_object_at__FakeTensorFloat16102410241102411048576_FakeTensorFloat16102410241102411048576_FakeTensorFloat16102410241102411048576_FakeStrea_clean.mlir"
+    },
+    "exit_status": 0
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "files": [
+    {
+      "path": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
+      "name": "cutile_gemm.py",
+      "lines": 64,
+      "artifact": "fda45f63_cutile_gemm.py",
+      "regions": [
+        {
+          "name": "mainloop",
+          "file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
+          "start_line": 29,
+          "end_line": 34
+        }
+      ]
+    }
+  ],
+  "asm_counts": {
+    "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py:22": 1,
+    "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py:30": 36,
+    "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py:36": 65,
+    "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23": 164,
+    "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py:31": 60,
+    "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py:32": 40,
+    "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py:24": 64,
+    "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py:33": 42
+  },
+  "regions": [
+    {
+      "name": "mainloop",
+      "file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
+      "start_line": 29,
+      "end_line": 34
+    }
+  ]
+}

@@ -1,40 +1,104 @@
 # claudebolt
 
 A Godbolt-style IR and assembly explorer **for GPU programming languages and
-DSLs** (HIP/C++ and Triton today; cuTile and CuTe DSL are planned), targeting
-AMD GPUs. Point it at a kernel source file; it compiles the kernel, captures
-every compiler pass, the final GCN assembly, register/occupancy figures and
-`llvm-mca` timings, and writes a self-contained `viewer.html` you can open in a
-browser.
+DSLs** — **HIP/C++**, **Triton**, **cuTile (`cuda.tile`)**, **CuTe-DSL
+(`cutlass.cute`)**, and **Triton-TileIR** — targeting AMD (RDNA) and NVIDIA
+(Ampere/Hopper/Blackwell, offline with no GPU required). Point it at a kernel
+source file; it compiles the kernel, captures compiler passes, final IR/PTX/SASS
+assembly, register/occupancy figures, optimization remarks, and analysis views,
+and writes a self-contained `viewer.html` you can open locally or host on
+GitHub Pages.
 
-Two backends: **`hip`** for HIP/C++ kernels, and **`triton`** for Triton
-kernels (see [Triton kernels](#triton-kernels)).
+Five backends: **`hip`**, **`triton`**, **`cutile`**, **`cute`**, and
+**`triton-tileir`**.
 
 ## Feature support matrix
 
 Legend: **Yes** = supported and tested, **Partial** = works with caveats (see
-notes), **No** = not implemented yet, **Planned** = no backend exists yet.
+notes), **N/A** = vendor-specific tab hidden for the other vendor.
 
-| Tab / feature | HIP/C++ (AMD) | Triton (AMD) | Triton (NVIDIA) | cuTile | CuTe DSL |
-|---|---|---|---|---|---|
-| IR pass viewer (**Passes**, diff) | Yes (LLVM IR + MIR) | Yes (ttir, ttgir, llir, llvm, mir) | Partial (1) | Planned | Planned |
-| Final IR / asm / binary (**Stages**: `.ll`, `.s`, disassembly) | Yes (GCN + `llvm-objdump`) | Yes (GCN) | Partial (PTX only; no SASS/cubin) (1) | Planned | Planned |
-| **Source** (per-line instruction counts) | Yes | Yes | Partial (1) | Planned | Planned |
-| **Correlate** (source <-> IR <-> asm) | Yes | Yes | Partial (1) | Planned | Planned |
-| **Resources** (VGPR/SGPR/LDS/spills, occupancy) | Yes | Yes (+ `num_warps`/`num_stages`) | No (needs `ptxas -v`) | Planned | Planned |
-| **MCA** (`llvm-mca`, region markers) | Yes | Yes (auto-selected region) | No | Planned | Planned |
-| **Scheduler** (machine-scheduler DAG, needs assertions `llc`) | Yes | Untested (2) | No | Planned | Planned |
-| **Pass table**, **Compile log** | Yes | Yes | Yes | Planned | Planned |
-| Offline viewing of collected runs (no toolchain) | Yes | Yes | Yes | Planned | Planned |
+| Tab / feature | HIP/C++ (AMD) | Triton (AMD) | Triton (NVIDIA) | cuTile (NVIDIA) | CuTe-DSL (NVIDIA) | Triton-TileIR (NVIDIA) |
+|---|---|---|---|---|---|---|
+| IR pass viewer (**Passes**, diff) | Yes (LLVM IR + MIR) | Yes (ttir, ttgir, llir, llvm, mir) | Yes | Yes (11 cuTile + TileIR) | Yes (CuTe / NVGPU / NVVM MLIR) | Yes (TTIR + TileIR) |
+| Final IR / asm / binary (**Stages**) | Yes (`.ll`, `.s`, `llvm-objdump`) | Yes (GCN) | Yes (PTX, SASS) | Yes (cuTile, TileIR, SASS) | Yes (CuTe, PTX, SASS) | Yes (TTIR, TileIR, SASS) |
+| **Source** (per-line instruction counts) | Yes | Yes | Yes | Yes | Yes | Yes |
+| **Correlate** (3-pane bidirectional) | Yes (`Src ↔ LLVM ↔ GCN`) | Yes (`Src ↔ LLVM ↔ GCN`) | Yes (`Src ↔ PTX ↔ SASS`) | Yes (`Src ↔ TileIR ↔ SASS`) | Yes (`Src ↔ PTX ↔ SASS`) | Yes (`Src ↔ TileIR ↔ SASS`) |
+| **SASS Control** (`parseCtrl` + BB CFG) | N/A | N/A | Yes | Yes | Yes | Yes |
+| **Resources** (regs, spills, occupancy) | Yes (WGP) | Yes (WGP) | Yes (SM + Liveness SVG) | Yes (SM + Liveness SVG + Remarks) | Yes (SM + Liveness SVG) | Yes (SM + Liveness SVG + Remarks) |
+| **MCA** (`llvm-mca`, region markers) | Yes | Yes | N/A | N/A | N/A | N/A |
+| **Scheduler** (assertions `llc` DAG) | Yes | Untested (1) | N/A | N/A | N/A | N/A |
+| **Pass table**, **Compile log** | Yes | Yes | Yes | Yes | Yes | Yes |
+| Offline GPU-less compilation | Yes | No | No | Yes | Yes | Yes |
+| Static web viewer / `.zip` upload | Yes | Yes | Yes | Yes | Yes | Yes |
 
-1. NVIDIA output is kept in the same slots as AMD (`ptx` is stored as the
-   machine-code stage), but it is not validated against real NVIDIA dumps and
-   there is no SASS, `ptxas`-based resource parsing or SM occupancy model.
-2. Only exercised on HIP kernels. The Scheduler tab marks its region with `# LLVM-MCA-BEGIN/-END`; it needs
-   an assertions-enabled `llc` and is opt-in via `--debug-machine-scheduler`.
+1. Only exercised on HIP kernels. The AMD Scheduler tab marks its region with `# LLVM-MCA-BEGIN/-END`; it needs an assertions-enabled `llc` and is opt-in via `--debug-machine-scheduler`.
+2. NVIDIA SASS Control bits decode **only** Triton's MIT `disasm.py` `parseCtrl` fields (`stall`, `yld`, `wrtdb`, `readb`, `watdb`) paired with vendor tools (`nvdisasm -c -gi -gp -hex`, `nvdisasm -c -plr -lrm=narrow`, `nvdisasm -c -bbcfg -poff`, `nvdisasm --emit-json --annotate`, `cuobjdump -res-usage`, `ptxas -v2`, `tileiras --remarks=all --remark-format=yaml`).
 
-cuTile and CuTe DSL are **not supported yet**; see
-[Extending to support Tile IR and CuTe DSL](#extending-to-support-tile-ir-and-cute-dsl).
+---
+
+## NVIDIA backends (offline, no GPU required)
+
+Using `./cuda.sh` (wraps the `torch-ngc2611` container with CUDA 13.5, `cuda-tile`, `nvidia-cutlass-dsl`, and isolated `/usr/local/bin/python-triton-tileir`), you can compile cubins and inspect every artifact with zero NVIDIA GPU attached:
+
+```bash
+# cuTile (TileIR + TMA/TensorCore remarks + SASS)
+claudebolt --backend cutile --arch sm_100a --source examples/cutile_gemm.py
+
+# CuTe-DSL (CuTe/NVGPU/NVVM MLIR passes + PTX <-> SASS correlation)
+claudebolt --backend cute --arch sm_100a --source examples/cute_blackwell_gemm.py
+
+# Triton-TileIR (ENABLE_TILE=1 via CLAUDEBOLT_TRITON_PYTHON)
+CLAUDEBOLT_TRITON_PYTHON=/usr/local/bin/python-triton-tileir \
+  claudebolt --backend triton-tileir --arch sm_100a --source examples/triton_tileir_matmul.py
+```
+
+### Region markers (`# CLAUDEBOLT-BEGIN` / `# CLAUDEBOLT-END`)
+
+All three Python DSLs support comment markers (plus `# LLVM-MCA-BEGIN` / `# LLVM-MCA-END` aliases) with zero AST rejections and zero scheduling perturbation:
+
+```python
+# CLAUDEBOLT-BEGIN mainloop
+for k in range(num_k):
+    ...
+# CLAUDEBOLT-END mainloop
+```
+
+Lines propagate via compiler debug info (`#loc` → `.loc` → `nvdisasm -gi` inline stacks) into `sass.json`. In the **SASS Control** tab, picking a region offers both **Enclosing BB(s)** (every `nvdisasm -bbcfg` basic block containing an attributed PC, with exact `attr / total (line-0, other)` coverage) and **Attributed only**.
+
+### Caveat on `--debug-tileiras`
+
+Production CUDA 13.5 `tileiras` removed `--print-before-all` and added `--remarks=all --remark-format=yaml` (captured automatically into `remarks.json`). Passing `--debug-tileiras /usr/local/bin/tileiras-debug` is strictly opt-in and non-fatal: empirically, older `tileiras` (`13.1`/`13.2`) `--print-before-all` dumps only the **host-side callback LLVM module** (`@__CUDA_TILEIR_FUNC_ON_ARGUMENTS_CHANGE`), **not** the GPU device lowering pipeline.
+
+### Cross-tool consistency auditor (`scripts/audit_run.py`)
+
+Verify any collected run against raw vendor tool outputs (`cuobjdump -res-usage`, `nvdisasm --emit-json`, BB coverage sums, correlation bounds, and zero external URLs in `viewer.html`):
+
+```bash
+python3 scripts/audit_run.py --strict artifacts/cutile_gemm
+```
+
+### GitHub Pages hosting & blog-post embedding (`arjunmenonv.github.io/claudebolt`)
+
+`claudebolt.web` builds a zero-CDN static site (`docs/`) reusing the exact same viewer engine as `viewer.html`. Users can pick curated runs, drag-and-drop any `.zip` archive (decoded 100% client-side via browser-native `DecompressionStream('deflate-raw')`), or embed runs directly inside blog posts:
+
+```bash
+# Export a portable pruned .zip bundle (excludes raw_pass_dump.txt and *.cubin)
+python3 -m claudebolt.web export artifacts/cutile_gemm --zip cutile_gemm.zip
+
+# Rebuild docs/ with curated runs for GitHub Pages
+python3 -m claudebolt.web build --out docs \
+  --run artifacts/cutile_gemm=cutile-gemm \
+  --run artifacts/cute_blackwell_gemm=cute-blackwell-gemm \
+  --run artifacts/triton_tileir_matmul=triton-tileir-matmul
+```
+
+Enable **Settings → Pages → Source: GitHub Actions** once on GitHub; `.github/workflows/pages.yml` deploys `docs/` automatically. To embed any run and tab in a blog post:
+
+```html
+<iframe src="https://arjunmenonv.github.io/claudebolt/?run=cute-blackwell-gemm&tab=sass&embed=1"
+        width="100%" height="760" style="border:1px solid #45475a;border-radius:8px"
+        loading="lazy"></iframe>
+```
 
 The design rationale lives in [`DESIGN.md`](DESIGN.md). This file is about
 running it.

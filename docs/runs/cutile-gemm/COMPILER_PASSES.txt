@@ -1,0 +1,24 @@
+Compiler Passes for: tiled_gemm
+======================================================================
+
+Total passes: 12
+Changed:      8
+Unchanged:    4
+
+By pipeline phase:
+  target-ir  12
+
+   #  Level     Phase       Chg   Pass Name                                                   File
+----  --------  ----------  ----  ----------------------------------------------------------  ----------------------------------------
+   1  cutile    target-ir   yes   EliminateAssignOps                                          001_cutile_EliminateAssignOps.cutile
+   2  cutile    target-ir   no    LowerForWithReturn                                          002_cutile_LowerForWithReturn.cutile
+   3  cutile    target-ir   no    LowerForWithBreak                                           003_cutile_LowerForWithBreak.cutile
+   4  cutile    target-ir   yes   DeadCodeElimination                                         004_cutile_DeadCodeElimination.cutile
+   5  cutile    target-ir   yes   MaterializeConstants                                        005_cutile_MaterializeConstants.cutile
+   6  cutile    target-ir   yes   PropagateDivBy                                              006_cutile_PropagateDivBy.cutile
+   7  cutile    target-ir   yes   TokenOrder                                                  007_cutile_TokenOrder.cutile
+   8  cutile    target-ir   no    RewritePatterns                                             008_cutile_RewritePatterns.cutile
+   9  cutile    target-ir   yes   HoistLoopInvariants                                         009_cutile_HoistLoopInvariants.cutile
+  10  cutile    target-ir   no    SplitLoops                                                  010_cutile_SplitLoops.cutile
+  11  cutile    target-ir   yes   DeadCodeElimination                                         011_cutile_DeadCodeElimination.cutile
+  12  tileir    target-ir   yes   LowerToTileIR                                               012_tileir_LowerToTileIR.mlir

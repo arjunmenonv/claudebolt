@@ -1,0 +1,165 @@
+module {
+  cuda_tile.module @cuda_tile_module {
+    entry @matmul_kernel(%a_ptr: tile<ptr<f16>>, %b_ptr: tile<ptr<f16>>, %c_ptr: tile<ptr<f16>>, %M: tile<i32>, %N: tile<i32>, %K: tile<i32>, %stride_am: tile<i32>, %stride_ak: tile<i32>, %stride_bk: tile<i32>, %stride_bn: tile<i32>, %stride_cm: tile<i32>, %stride_cn: tile<i32>) optimization_hints=<sm_100 = {num_cta_in_cga = 1, num_worker_warps_per_cta = 4, occupancy = 1}> {
+      %cst_31_i32 = constant <i32: 31> : tile<i32> loc(#loc40)
+      %cst_0_f32 = constant <f32: 0.000000e+00> : tile<64x64xf32> loc(#loc41)
+      %cst_1_i32 = constant <i32: 1> : tile<i32> loc(#loc42)
+      %cst_0_i32 = constant <i32: 0> : tile<i32> loc(#loc42)
+      %cst_32_i32 = constant <i32: 32> : tile<i32> loc(#loc39)
+      %cst_64_i32 = constant <i32: 64> : tile<i32> loc(#loc39)
+      %blockId_x, %blockId_y, %blockId_z = get_tile_block_id : tile<i32> loc(#loc43)
+      %blockId_x_0, %blockId_y_1, %blockId_z_2 = get_tile_block_id : tile<i32> loc(#loc44)
+      %0 = muli %blockId_x, %cst_64_i32 : tile<i32> loc(#loc45)
+      %1 = iota : tile<64xi32> loc(#loc46)
+      %reshape = reshape %0 : tile<i32> -> tile<1xi32> loc(#loc47)
+      %bcast = broadcast %reshape : tile<1xi32> -> tile<64xi32> loc(#loc47)
+      %2 = addi %bcast, %1 : tile<64xi32> loc(#loc47)
+      %3 = muli %blockId_y_1, %cst_64_i32 : tile<i32> loc(#loc48)
+      %reshape_3 = reshape %3 : tile<i32> -> tile<1xi32> loc(#loc49)
+      %bcast_4 = broadcast %reshape_3 : tile<1xi32> -> tile<64xi32> loc(#loc49)
+      %4 = addi %bcast_4, %1 : tile<64xi32> loc(#loc49)
+      %5 = iota : tile<32xi32> loc(#loc50)
+      %reshape_5 = reshape %2 : tile<64xi32> -> tile<64x1xi32> loc(#loc51)
+      %reshape_6 = reshape %stride_am : tile<i32> -> tile<1x1xi32> loc(#loc52)
+      %bcast_7 = broadcast %reshape_6 : tile<1x1xi32> -> tile<64x1xi32> loc(#loc52)
+      %6 = muli %reshape_5, %bcast_7 : tile<64x1xi32> loc(#loc52)
+      %reshape_8 = reshape %a_ptr : tile<ptr<f16>> -> tile<1x1xptr<f16>> loc(#loc53)
+      %bcast_9 = broadcast %reshape_8 : tile<1x1xptr<f16>> -> tile<64x1xptr<f16>> loc(#loc53)
+      %7 = offset %bcast_9, %6 : tile<64x1xptr<f16>>, tile<64x1xi32> -> tile<64x1xptr<f16>> loc(#loc53)
+      %reshape_10 = reshape %5 : tile<32xi32> -> tile<1x32xi32> loc(#loc54)
+      %reshape_11 = reshape %stride_ak : tile<i32> -> tile<1x1xi32> loc(#loc55)
+      %bcast_12 = broadcast %reshape_11 : tile<1x1xi32> -> tile<1x32xi32> loc(#loc55)
+      %8 = muli %reshape_10, %bcast_12 : tile<1x32xi32> loc(#loc55)
+      %bcast_13 = broadcast %7 : tile<64x1xptr<f16>> -> tile<64x32xptr<f16>> loc(#loc56)
+      %bcast_14 = broadcast %8 : tile<1x32xi32> -> tile<64x32xi32> loc(#loc56)
+      %9 = offset %bcast_13, %bcast_14 : tile<64x32xptr<f16>>, tile<64x32xi32> -> tile<64x32xptr<f16>> loc(#loc56)
+      %reshape_15 = reshape %5 : tile<32xi32> -> tile<32x1xi32> loc(#loc57)
+      %reshape_16 = reshape %stride_bk : tile<i32> -> tile<1x1xi32> loc(#loc58)
+      %bcast_17 = broadcast %reshape_16 : tile<1x1xi32> -> tile<32x1xi32> loc(#loc58)
+      %10 = muli %reshape_15, %bcast_17 : tile<32x1xi32> loc(#loc58)
+      %reshape_18 = reshape %b_ptr : tile<ptr<f16>> -> tile<1x1xptr<f16>> loc(#loc59)
+      %bcast_19 = broadcast %reshape_18 : tile<1x1xptr<f16>> -> tile<32x1xptr<f16>> loc(#loc59)
+      %11 = offset %bcast_19, %10 : tile<32x1xptr<f16>>, tile<32x1xi32> -> tile<32x1xptr<f16>> loc(#loc59)
+      %reshape_20 = reshape %4 : tile<64xi32> -> tile<1x64xi32> loc(#loc60)
+      %reshape_21 = reshape %stride_bn : tile<i32> -> tile<1x1xi32> loc(#loc61)
+      %bcast_22 = broadcast %reshape_21 : tile<1x1xi32> -> tile<1x64xi32> loc(#loc61)
+      %12 = muli %reshape_20, %bcast_22 : tile<1x64xi32> loc(#loc61)
+      %bcast_23 = broadcast %11 : tile<32x1xptr<f16>> -> tile<32x64xptr<f16>> loc(#loc62)
+      %bcast_24 = broadcast %12 : tile<1x64xi32> -> tile<32x64xi32> loc(#loc62)
+      %13 = offset %bcast_23, %bcast_24 : tile<32x64xptr<f16>>, tile<32x64xi32> -> tile<32x64xptr<f16>> loc(#loc62)
+      %14 = addi %K, %cst_31_i32 : tile<i32> loc(#loc40)
+      %assume = assume bounded<0, ?>, %14 : tile<i32> loc(#loc40)
+      %15 = divi %assume, %cst_32_i32 signed : tile<i32> loc(#loc40)
+      %16 = muli %stride_ak, %cst_32_i32 : tile<i32> loc(#loc63)
+      %reshape_25 = reshape %16 : tile<i32> -> tile<1x1xi32> loc(#loc64)
+      %bcast_26 = broadcast %reshape_25 : tile<1x1xi32> -> tile<64x32xi32> loc(#loc64)
+      %17 = muli %stride_bk, %cst_32_i32 : tile<i32> loc(#loc65)
+      %reshape_27 = reshape %17 : tile<i32> -> tile<1x1xi32> loc(#loc66)
+      %bcast_28 = broadcast %reshape_27 : tile<1x1xi32> -> tile<32x64xi32> loc(#loc66)
+      %for:3 = for %_ in (%cst_0_i32 to %15, step %cst_1_i32) : tile<i32> iter_values(%a_ptrs = %9, %b_ptrs = %13, %acc = %cst_0_f32) -> (tile<64x32xptr<f16>>, tile<32x64xptr<f16>>, tile<64x64xf32>) {
+        %result, %result_token = load_ptr_tko weak %a_ptrs optimization_hints = <sm_100 = {latency = 3}> : tile<64x32xptr<f16>> -> tile<64x32xf16>, token loc(#loc67)
+        %result_37, %result_token_38 = load_ptr_tko weak %b_ptrs optimization_hints = <sm_100 = {latency = 3}> : tile<32x64xptr<f16>> -> tile<32x64xf16>, token loc(#loc68)
+        %24 = mmaf %result, %result_37, %acc : tile<64x32xf16>, tile<32x64xf16>, tile<64x64xf32> loc(#loc69)
+        %25 = offset %a_ptrs, %bcast_26 : tile<64x32xptr<f16>>, tile<64x32xi32> -> tile<64x32xptr<f16>> loc(#loc64)
+        %26 = offset %b_ptrs, %bcast_28 : tile<32x64xptr<f16>>, tile<32x64xi32> -> tile<32x64xptr<f16>> loc(#loc66)
+        continue %25, %26, %24 : tile<64x32xptr<f16>>, tile<32x64xptr<f16>>, tile<64x64xf32> loc(#loc70)
+      } loc(#loc42)
+      %reshape_29 = reshape %stride_cm : tile<i32> -> tile<1x1xi32> loc(#loc71)
+      %bcast_30 = broadcast %reshape_29 : tile<1x1xi32> -> tile<64x1xi32> loc(#loc71)
+      %18 = muli %reshape_5, %bcast_30 : tile<64x1xi32> loc(#loc71)
+      %reshape_31 = reshape %c_ptr : tile<ptr<f16>> -> tile<1x1xptr<f16>> loc(#loc72)
+      %bcast_32 = broadcast %reshape_31 : tile<1x1xptr<f16>> -> tile<64x1xptr<f16>> loc(#loc72)
+      %19 = offset %bcast_32, %18 : tile<64x1xptr<f16>>, tile<64x1xi32> -> tile<64x1xptr<f16>> loc(#loc72)
+      %reshape_33 = reshape %stride_cn : tile<i32> -> tile<1x1xi32> loc(#loc73)
+      %bcast_34 = broadcast %reshape_33 : tile<1x1xi32> -> tile<1x64xi32> loc(#loc73)
+      %20 = muli %reshape_20, %bcast_34 : tile<1x64xi32> loc(#loc73)
+      %bcast_35 = broadcast %19 : tile<64x1xptr<f16>> -> tile<64x64xptr<f16>> loc(#loc74)
+      %bcast_36 = broadcast %20 : tile<1x64xi32> -> tile<64x64xi32> loc(#loc74)
+      %21 = offset %bcast_35, %bcast_36 : tile<64x64xptr<f16>>, tile<64x64xi32> -> tile<64x64xptr<f16>> loc(#loc74)
+      %22 = ftof %for#2  : tile<64x64xf32> -> tile<64x64xf16> loc(#loc75)
+      %23 = store_ptr_tko weak %21, %22 optimization_hints = <sm_100 = {latency = 3}> : tile<64x64xptr<f16>>, tile<64x64xf16> -> token loc(#loc76)
+      return loc(#loc77)
+    } loc(#loc39)
+  } loc(#loc)
+} loc(#loc)
+#di_file = #cuda_tile.di_file<"triton_tileir_matmul.py" in "/workspace/claudebolt/claudebolt/examples">
+#loc = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":10:0)
+#loc1 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":28:33)
+#loc2 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":25:19)
+#loc3 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":28:22)
+#loc4 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":18:26)
+#loc5 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":19:26)
+#loc6 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":20:21)
+#loc7 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":20:44)
+#loc8 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":20:31)
+#loc9 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":21:21)
+#loc10 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":21:31)
+#loc11 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":22:26)
+#loc12 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":23:28)
+#loc13 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":23:39)
+#loc14 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":23:21)
+#loc15 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":23:58)
+#loc16 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":23:69)
+#loc17 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":23:51)
+#loc18 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":24:28)
+#loc19 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":24:39)
+#loc20 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":24:21)
+#loc21 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":24:58)
+#loc22 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":24:69)
+#loc23 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":24:51)
+#loc24 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":32:28)
+#loc25 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":32:18)
+#loc26 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":33:28)
+#loc27 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":33:18)
+#loc28 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":29:20)
+#loc29 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":30:20)
+#loc30 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":31:27)
+#loc31 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":33:8)
+#loc32 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":36:39)
+#loc33 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":36:21)
+#loc34 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":36:69)
+#loc35 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":36:51)
+#loc36 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":37:28)
+#loc37 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":37:21)
+#loc38 = loc("/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py":37:4)
+#di_compile_unit = #cuda_tile.di_compile_unit<file = #di_file>
+#di_subprogram = #cuda_tile.di_subprogram<file = #di_file, line = 10, name = "matmul_kernel", linkageName = "matmul_kernel", compileUnit = #di_compile_unit, scopeLine = 10>
+#loc39 = #cuda_tile.di_loc<#loc in #di_subprogram>
+#loc40 = #cuda_tile.di_loc<#loc1 in #di_subprogram>
+#loc41 = #cuda_tile.di_loc<#loc2 in #di_subprogram>
+#loc42 = #cuda_tile.di_loc<#loc3 in #di_subprogram>
+#loc43 = #cuda_tile.di_loc<#loc4 in #di_subprogram>
+#loc44 = #cuda_tile.di_loc<#loc5 in #di_subprogram>
+#loc45 = #cuda_tile.di_loc<#loc6 in #di_subprogram>
+#loc46 = #cuda_tile.di_loc<#loc7 in #di_subprogram>
+#loc47 = #cuda_tile.di_loc<#loc8 in #di_subprogram>
+#loc48 = #cuda_tile.di_loc<#loc9 in #di_subprogram>
+#loc49 = #cuda_tile.di_loc<#loc10 in #di_subprogram>
+#loc50 = #cuda_tile.di_loc<#loc11 in #di_subprogram>
+#loc51 = #cuda_tile.di_loc<#loc12 in #di_subprogram>
+#loc52 = #cuda_tile.di_loc<#loc13 in #di_subprogram>
+#loc53 = #cuda_tile.di_loc<#loc14 in #di_subprogram>
+#loc54 = #cuda_tile.di_loc<#loc15 in #di_subprogram>
+#loc55 = #cuda_tile.di_loc<#loc16 in #di_subprogram>
+#loc56 = #cuda_tile.di_loc<#loc17 in #di_subprogram>
+#loc57 = #cuda_tile.di_loc<#loc18 in #di_subprogram>
+#loc58 = #cuda_tile.di_loc<#loc19 in #di_subprogram>
+#loc59 = #cuda_tile.di_loc<#loc20 in #di_subprogram>
+#loc60 = #cuda_tile.di_loc<#loc21 in #di_subprogram>
+#loc61 = #cuda_tile.di_loc<#loc22 in #di_subprogram>
+#loc62 = #cuda_tile.di_loc<#loc23 in #di_subprogram>
+#loc63 = #cuda_tile.di_loc<#loc24 in #di_subprogram>
+#loc64 = #cuda_tile.di_loc<#loc25 in #di_subprogram>
+#loc65 = #cuda_tile.di_loc<#loc26 in #di_subprogram>
+#loc66 = #cuda_tile.di_loc<#loc27 in #di_subprogram>
+#loc67 = #cuda_tile.di_loc<#loc28 in #di_subprogram>
+#loc68 = #cuda_tile.di_loc<#loc29 in #di_subprogram>
+#loc69 = #cuda_tile.di_loc<#loc30 in #di_subprogram>
+#loc70 = #cuda_tile.di_loc<#loc31 in #di_subprogram>
+#loc71 = #cuda_tile.di_loc<#loc32 in #di_subprogram>
+#loc72 = #cuda_tile.di_loc<#loc33 in #di_subprogram>
+#loc73 = #cuda_tile.di_loc<#loc34 in #di_subprogram>
+#loc74 = #cuda_tile.di_loc<#loc35 in #di_subprogram>
+#loc75 = #cuda_tile.di_loc<#loc36 in #di_subprogram>
+#loc76 = #cuda_tile.di_loc<#loc37 in #di_subprogram>
+#loc77 = #cuda_tile.di_loc<#loc38 in #di_subprogram>

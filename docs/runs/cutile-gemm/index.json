@@ -1,0 +1,29 @@
+{
+  "slug": "cutile-gemm",
+  "files": [
+    "001_cutile_EliminateAssignOps.cutile",
+    "002_cutile_LowerForWithReturn.cutile",
+    "003_cutile_LowerForWithBreak.cutile",
+    "004_cutile_DeadCodeElimination.cutile",
+    "005_cutile_MaterializeConstants.cutile",
+    "006_cutile_PropagateDivBy.cutile",
+    "007_cutile_TokenOrder.cutile",
+    "008_cutile_RewritePatterns.cutile",
+    "009_cutile_HoistLoopInvariants.cutile",
+    "010_cutile_SplitLoops.cutile",
+    "011_cutile_DeadCodeElimination.cutile",
+    "012_tileir_LowerToTileIR.mlir",
+    "COMPILER_PASSES.txt",
+    "compile_log.txt",
+    "correlation.json",
+    "remarks.json",
+    "resources.json",
+    "run.json",
+    "sass.json",
+    "sources.json",
+    "sources/fda45f63_cutile_gemm.py",
+    "stage_final.cutile",
+    "stage_final.sass",
+    "stage_final.tileir"
+  ]
+}

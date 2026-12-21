@@ -1,0 +1,67 @@
+{
+  "vendor": "nvidia",
+  "arch": "sm_100",
+  "limits": {
+    "name": "sm_100",
+    "regs_per_sm": 65536,
+    "max_regs_per_block": 65536,
+    "max_regs_per_thread": 255,
+    "reg_alloc_gran": 256,
+    "warp_alloc_gran": 4,
+    "warp_size": 32,
+    "max_warps_per_sm": 64,
+    "max_blocks_per_sm": 32,
+    "max_smem_per_sm": 233472,
+    "max_smem_per_block": 232448,
+    "smem_alloc_gran": 128
+  },
+  "kernels": [
+    {
+      "name": "matmul_kernel",
+      "demangled": "matmul_kernel",
+      "short": "matmul_kernel",
+      "regs": 255,
+      "stack_bytes": 0,
+      "shared_bytes": 25636,
+      "local_bytes": 0,
+      "const0_bytes": 956,
+      "spill_stores": 0,
+      "spill_loads": 0,
+      "barriers": 0,
+      "peak_live_gpr": 137,
+      "peak_live_ugpr": 17,
+      "peak_live_pred": 7,
+      "occupancy": {
+        "arch": "sm_100",
+        "block_threads": 128,
+        "warps_per_block": 4,
+        "block_lim_regs": 2,
+        "block_lim_smem": 9,
+        "block_lim_warps": 16,
+        "block_lim_blocks": 32,
+        "blocks_per_sm": 2,
+        "warps_per_sm": 8,
+        "occupancy_pct": 12.5,
+        "limited_by": [
+          "regs"
+        ],
+        "reg_cap": 255,
+        "over_reg_cap": false
+      }
+    }
+  ],
+  "warnings": [],
+  "primary": "matmul_kernel",
+  "res_usage_raw": "\nResource usage:\n Common:\n  GLOBAL:64 CONSTANT[4]:8\n Function matmul_kernel:\n  REG:255 STACK:0 SHARED:25636 LOCAL:0 CONSTANT[0]:956 TEXTURE:0 SURFACE:0 SAMPLER:0\n",
+  "triton": {
+    "num_warps": 4,
+    "num_stages": 3,
+    "num_ctas": 1,
+    "max_nreg": null,
+    "target": {
+      "backend": "tileir",
+      "arch": 100,
+      "warp_size": 32
+    }
+  }
+}

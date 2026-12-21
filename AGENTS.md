@@ -5,9 +5,9 @@ Godbolt-style IR/assembly explorer for GPU kernels. Point it at a kernel source;
 ## Architecture (do not break)
 
 - **Two enforced halves**: *collection* (needs the toolchain) and *analysis + viewer* (needs neither ROCm nor Triton). They are joined only by the `RawDumps` contract (`backends/base.py`) and the on-disk artifact layout.
-- `viewer.py`, `collect.py`, and `parse_passes.py` import **no** backend and **no** toolchain. A run collected on a GPU box must regenerate its viewer on a laptop. `test_analysis_does_not_import_triton` guards this — keep it passing.
+- `viewer.py`, `web.py`, `sass.py`, `resources.py`, `debuginfo.py`, `collect.py`, and `parse_passes.py` are pure Python stdlib and import **no** backend and **no** toolchain (`triton`, `cuda`, `cuda.tile`, `cutlass`). A run collected on a GPU box (or offline container) must regenerate its viewer on a laptop. `test_analysis_does_not_import_triton` guards this — keep it passing.
 - Adding a compiler = one new `Backend` subclass in `backends/`, registered (lazy import) in `backends/__init__.py`. Nothing downstream changes.
-- Backends: `hip` (hipcc/C++) and `triton`. Both Triton-like DSLs (cuTile, CuTe) should copy `backends/triton.py`: run the user's Python in a subprocess with dump switches on, then read IR back from a private cache.
+- Backends (5): `hip`, `triton`, `cutile`, `cute`, and `triton-tileir`. Python DSL backends run the user's script in a subprocess with dump switches/shims and read IR/cubin back from a private temp directory.
 
 ## Environment
 
@@ -39,4 +39,11 @@ pytest -q -m "not integration"   # host, no toolchain (fakes the compiler)
 - Unit tests need no GPU/compiler and cover parsers, classifiers, flag resolution, resource/occupancy maths, viewer generation, and both backends' cache/dump handling.
 - Only `integration`-marked tests shell out to a real `hipcc`/Triton.
 - Discipline for new backends: capture one real per-pass dump as a fixture and unit-test the classifier against it (as `tests/test_parse_passes.py` does). Do not add a code path you cannot test against real output.
+- **NVIDIA SASS & Resource Rules**:
+  - Control-bit decoding in `sass.py` ports Triton's MIT `disasm.py` `parseCtrl` verbatim (`stall`, `yld`, `wrtdb`, `readb`, `watdb`) — do **not** add speculative/undocumented bits, custom operand RAW/WAW/WAR DAGs, or fabricated pre-RA `ptxas` traces. Store 64-bit encodings (`lo64`/`hi64`) as hex strings to prevent JS IEEE-754 precision loss.
+  - `nvdisasm --print-life-ranges` (`-plr`) silently ignores `-g`, `-gi`, and `-gp`, so `backends/nvidia_tools.py` runs `-c -gi -gp -hex` and `-c -plr -lrm=narrow` separately and joins by `(function, pc)`.
+  - `--debug-tileiras` is opt-in and non-fatal: older `tileiras` (`13.1`/`13.2`) `--print-before-all` emits only the host-side callback LLVM module, not GPU device passes. Production `tileiras 13.5` provides `--remarks=all --remark-format=yaml`.
+  - Comment region markers (`# CLAUDEBOLT-BEGIN <name>` / `# CLAUDEBOLT-END <name>`, plus `# LLVM-MCA-BEGIN`/`-END` aliases) propagate through debug info (`#loc` → `.loc` → `nvdisasm -gi`) into `sass.json` `regions` with exact enclosing-BB coverage (`total = attributed + line0 + other`).
+  - `viewer.py` and `web.py` share a single source of truth (`_CSS`, `_JS`, `render_app_body`, `bootViewer(model, store)`). Keep generated HTML free of external URLs and the substring `cdn`, and keep `viewer.render_html()` emitting exactly 2 `</script>` tags.
+- **Verification**: run `python3 scripts/audit_run.py --strict <run_dir>` on every real kernel run (`cuobjdump -res-usage`, `nvdisasm --emit-json`, BB coverage sums, correlation bounds, self-contained HTML).
 - `scripts/amdgpu_asm_stats.py` is a standalone static asm-stats tool (it accepts a run directory, a raw `stage_final.s`, or an `mca.json`, and is independent of the collection pipeline).

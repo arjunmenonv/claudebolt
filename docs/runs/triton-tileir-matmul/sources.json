@@ -1,0 +1,44 @@
+{
+  "files": [
+    {
+      "path": "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py",
+      "name": "triton_tileir_matmul.py",
+      "lines": 54,
+      "artifact": "9e702208_triton_tileir_matmul.py",
+      "regions": [
+        {
+          "name": "mainloop",
+          "file": "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py",
+          "start_line": 27,
+          "end_line": 34
+        }
+      ]
+    }
+  ],
+  "asm_counts": {
+    "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py:10": 175,
+    "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py:25": 17,
+    "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py:18": 32,
+    "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py:20": 5,
+    "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py:28": 55,
+    "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py:31": 69,
+    "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py:23": 175,
+    "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py:24": 36,
+    "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py:22": 1,
+    "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py:33": 18,
+    "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py:21": 94,
+    "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py:32": 17,
+    "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py:29": 15,
+    "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py:30": 15,
+    "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py:37": 47,
+    "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py:36": 165
+  },
+  "regions": [
+    {
+      "name": "mainloop",
+      "file": "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py",
+      "start_line": 27,
+      "end_line": 34
+    }
+  ]
+}

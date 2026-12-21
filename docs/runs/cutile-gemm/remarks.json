@@ -1,0 +1,117 @@
+[
+  {
+    "kind": "Passed",
+    "pass": "Memory",
+    "name": "RemarkMemoryLoadInstructionSelected",
+    "function": "tiled_gemm",
+    "debug_loc": {
+      "file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
+      "line": 32,
+      "column": 12
+    },
+    "remark_id": 3,
+    "remark": "Load instruction selected",
+    "reasons": [],
+    "args": [
+      {
+        "RemarkId": "3"
+      },
+      {
+        "Remark": "Load instruction selected"
+      },
+      {
+        "Instruction": "TMA Load instruction"
+      },
+      {
+        "Shape": "[64, 32]"
+      }
+    ]
+  },
+  {
+    "kind": "Passed",
+    "pass": "Memory",
+    "name": "RemarkMemoryLoadInstructionSelected",
+    "function": "tiled_gemm",
+    "debug_loc": {
+      "file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
+      "line": 31,
+      "column": 12
+    },
+    "remark_id": 1,
+    "remark": "Load instruction selected",
+    "reasons": [],
+    "args": [
+      {
+        "RemarkId": "1"
+      },
+      {
+        "Remark": "Load instruction selected"
+      },
+      {
+        "Instruction": "TMA Load instruction"
+      },
+      {
+        "Shape": "[32, 64]"
+      }
+    ]
+  },
+  {
+    "kind": "Passed",
+    "pass": "Tensor-core",
+    "name": "RemarkTensorCoreMMA",
+    "function": "tiled_gemm",
+    "debug_loc": {
+      "file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
+      "line": 33,
+      "column": 14
+    },
+    "remark_id": 4,
+    "remark": "MMA operation successfully optimized to use Tensor Cores",
+    "reasons": [],
+    "args": [
+      {
+        "RemarkId": "4"
+      },
+      {
+        "Remark": "MMA operation successfully optimized to use Tensor Cores"
+      },
+      {
+        "Instruction": "Tensor-core SM100"
+      },
+      {
+        "Shape": "[64, 64, 16]"
+      },
+      {
+        "NumCTAs": "1"
+      }
+    ]
+  },
+  {
+    "kind": "Passed",
+    "pass": "Memory",
+    "name": "RemarkMemoryStoreInstructionSelected",
+    "function": "tiled_gemm",
+    "debug_loc": {
+      "file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
+      "line": 36,
+      "column": 4
+    },
+    "remark_id": 2,
+    "remark": "Store instruction selected",
+    "reasons": [],
+    "args": [
+      {
+        "RemarkId": "2"
+      },
+      {
+        "Remark": "Store instruction selected"
+      },
+      {
+        "Instruction": "TMA Store instruction"
+      },
+      {
+        "Shape": "[64, 64]"
+      }
+    ]
+  }
+]

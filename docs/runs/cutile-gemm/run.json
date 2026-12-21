@@ -1,0 +1,45 @@
+{
+  "backend": "cutile",
+  "kernel_name": "tiled_gemm",
+  "ir_levels": [
+    "cutile",
+    "tileir",
+    "llvm",
+    "mir"
+  ],
+  "pass_dump_format": "mixed",
+  "level_ext": {
+    "cutile": "cutile",
+    "tileir": "mlir",
+    "llvm": "ll",
+    "mir": "mir"
+  },
+  "stages": [
+    "cutile",
+    "tileir",
+    "sass"
+  ],
+  "n_passes": 12,
+  "timestamp": "20261221_115021",
+  "meta": {
+    "source": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
+    "base_dir": "/workspace/claudebolt/claudebolt/examples",
+    "source_roots": [
+      "/workspace/claudebolt/claudebolt/examples"
+    ],
+    "arch": "sm_100",
+    "kernels_compiled": [
+      "tiled_gemm"
+    ],
+    "exit_status": 0,
+    "tileir_file": "/tmp/claudebolt-cutile-4wwzuxk7/tileir/tiled_gemm.cutile_gemm.ln22.luw32pfp.tileir",
+    "bytecode_file": "/tmp/claudebolt-cutile-4wwzuxk7/bc/tiled_gemm.cutile_gemm.ln22.f_n00kn9.tileirbc",
+    "tileiras_debug_available": true,
+    "tool_versions": {
+      "tileiras": "13.5, V13.5.37",
+      "nvdisasm": "13.5, V13.5.37",
+      "cuobjdump": "13.5, V13.5.37",
+      "ptxas": "13.5, V13.5.37"
+    }
+  }
+}

@@ -1,0 +1,35 @@
+Compiler Passes for: matmul_kernel
+======================================================================
+
+Total passes: 22
+Changed:      7
+Unchanged:    15
+
+By pipeline phase:
+  middle     15
+  target-ir  7
+
+   #  Level     Phase       Chg   Pass Name                                                   File
+----  --------  ----------  ----  ----------------------------------------------------------  ----------------------------------------
+   1  ttir      middle      no    Inliner                                                     (body not saved)
+   2  ttir      middle      yes   Canonicalizer                                               (body not saved)
+   3  ttir      middle      yes   Canonicalizer                                               (body not saved)
+   4  ttir      middle      yes   Canonicalizer                                               (body not saved)
+   5  ttir      middle      yes   Canonicalizer                                               (body not saved)
+   6  ttir      middle      no    TritonRewriteTensorPointer                                  (body not saved)
+   7  ttir      middle      no    TritonCombineOps                                            (body not saved)
+   8  ttir      middle      no    Canonicalizer                                               (body not saved)
+   9  ttir      middle      yes   CSE                                                         (body not saved)
+  10  ttir      middle      yes   LoopInvariantCodeMotion                                     (body not saved)
+  11  ttir      middle      no    SymbolDCE                                                   (body not saved)
+  12  ttir      middle      no    LiftTTCFToSCF                                               (body not saved)
+  13  ttir      middle      no    Inliner                                                     (body not saved)
+  14  ttir      middle      no    Canonicalizer                                               (body not saved)
+  15  ttir      middle      no    Canonicalizer                                               (body not saved)
+  16  tileir    target-ir   no    RewriteAssumeWithCudaTile                                   016_tileir_RewriteAssumeWithCudaTile.mlir
+  17  tileir    target-ir   yes   ConvertTritonToCudaTile                                     017_tileir_ConvertTritonToCudaTile.mlir
+  18  tileir    target-ir   no    Inliner                                                     018_tileir_Inliner.mlir
+  19  tileir    target-ir   no    Canonicalizer                                               019_tileir_Canonicalizer.mlir
+  20  tileir    target-ir   no    AutoGenMemoryToken                                          020_tileir_AutoGenMemoryToken.mlir
+  21  tileir    target-ir   no    FuseFMAPass                                                 021_tileir_FuseFMAPass.mlir
+  22  tileir    target-ir   no    SynthesizeDebugInfoScopesPass                               022_tileir_SynthesizeDebugInfoScopesPass.mlir

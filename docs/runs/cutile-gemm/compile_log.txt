@@ -1,0 +1,11 @@
+$ /usr/bin/python3 /tmp/claudebolt-cutile-4wwzuxk7/_claudebolt_cutile_shim.py /workspace/claudebolt/claudebolt/examples/cutile_gemm.py
+# CUDA_TILE_DUMP_TILEIR=/tmp/claudebolt-cutile-4wwzuxk7/tileir
+# CUDA_TILE_DUMP_BYTECODE=/tmp/claudebolt-cutile-4wwzuxk7/bc
+# CUDA_TILE_TEMP_DIR=/tmp/claudebolt-cutile-4wwzuxk7/tmp
+# exit status 0
+--- stdout ---
+compiled /tmp/cutile_tiled_gemm.cubin
+
+--- tileiras (prod) ---
+$ /usr/local/cuda/bin/tileiras --gpu-name=sm_100 --opt-level=3 --remarks=all --remark-format=yaml --remarks-output-file=/tmp/claudebolt-remarks-16ke31l3/tileir_remarks.yaml --lineinfo /tmp/claudebolt-cutile-4wwzuxk7/bc/tiled_gemm.cutile_gemm.ln22.f_n00kn9.tileirbc -o /tmp/claudebolt-cutile-4wwzuxk7/tiled_gemm.prod.cubin
+# exit status 0

@@ -1,0 +1,74 @@
+// Pass: TokenOrder
+// Phase: After
+// Stage: cutile
+// Pipeline: target-ir
+// Order: 7
+// Changed: yes
+// Arg: token-order
+// ======================================================================
+
+(A_0: Tile[pointer[float16],()], A_1: Tile[int32,()], A_2: Tile[int32,()], A_3: Tile[int32,()], A_4: Tile[int32,()], B_0: Tile[pointer[float16],()], B_1: Tile[int32,()], B_2: Tile[int32,()], B_3: Tile[int32,()], B_4: Tile[int32,()], C_0: Tile[pointer[float16],()], C_1: Tile[int32,()], C_2: Tile[int32,()], C_3: Tile[int32,()], C_4: Tile[int32,()]):
+$token: Token = make_token()  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:0
+A_0.0: Tile[pointer[float16],()] = assume_div_by(x=A_0, divisor=16)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:15
+A_1.0: Tile[int32,()] = assume_div_by(x=A_1, divisor=64)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:15
+A_2.0: Tile[int32,()] = assume_div_by(x=A_2, divisor=64)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:15
+A_3.0: Tile[int32,()] = assume_div_by(x=A_3, divisor=8)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:15
+B_0.0: Tile[pointer[float16],()] = assume_div_by(x=B_0, divisor=16)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:18
+B_1.0: Tile[int32,()] = assume_div_by(x=B_1, divisor=64)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:18
+B_2.0: Tile[int32,()] = assume_div_by(x=B_2, divisor=64)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:18
+B_3.0: Tile[int32,()] = assume_div_by(x=B_3, divisor=8)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:18
+C_0.0: Tile[pointer[float16],()] = assume_div_by(x=C_0, divisor=16)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:21
+C_1.0: Tile[int32,()] = assume_div_by(x=C_1, divisor=64)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:21
+C_2.0: Tile[int32,()] = assume_div_by(x=C_2, divisor=64)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:21
+C_3.0: Tile[int32,()] = assume_div_by(x=C_3, divisor=8)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:21
+A_4.0: Tile[int32,()] = typed_const(value=1)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:15
+B_4.0: Tile[int32,()] = typed_const(value=1)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:18
+C_4.0: Tile[int32,()] = typed_const(value=1)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:21
+$3.0: Tile[int32,()] = typed_const(value=1)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:0
+$7.0: Tile[int32,()] = typed_const(value=1)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:0
+$11.0: Tile[int32,()] = typed_const(value=1)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:0
+$0: Tile[int32,()] = assume_bounded(x=A_1.0, lower_bound=0, upper_bound=None)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:0
+$0.0: Tile[int32,()] = assume_div_by(x=$0, divisor=64)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:0
+$1: Tile[int32,()] = assume_bounded(x=A_2.0, lower_bound=0, upper_bound=None)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:0
+$1.0: Tile[int32,()] = assume_div_by(x=$1, divisor=64)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:0
+$2: Tile[int32,()] = assume_bounded(x=A_3.0, lower_bound=0, upper_bound=None)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:0
+$2.0: Tile[int32,()] = assume_div_by(x=$2, divisor=8)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:0
+$3: Tile[int32,()] = assume_bounded(x=A_4.0, lower_bound=0, upper_bound=None)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:0
+A{A_0, $0, $1, $2, $3}: Array[float16,(?,?):(?,?)] = make_tensor_view(base_ptr=A_0.0, shape=($0.0, $1.0), strides=($2.0, $3.0))  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:0
+$4: Tile[int32,()] = assume_bounded(x=B_1.0, lower_bound=0, upper_bound=None)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:0
+$4.0: Tile[int32,()] = assume_div_by(x=$4, divisor=64)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:0
+$5: Tile[int32,()] = assume_bounded(x=B_2.0, lower_bound=0, upper_bound=None)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:0
+$5.0: Tile[int32,()] = assume_div_by(x=$5, divisor=64)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:0
+$6: Tile[int32,()] = assume_bounded(x=B_3.0, lower_bound=0, upper_bound=None)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:0
+$6.0: Tile[int32,()] = assume_div_by(x=$6, divisor=8)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:0
+$7: Tile[int32,()] = assume_bounded(x=B_4.0, lower_bound=0, upper_bound=None)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:0
+B{B_0, $4, $5, $6, $7}: Array[float16,(?,?):(?,?)] = make_tensor_view(base_ptr=B_0.0, shape=($4.0, $5.0), strides=($6.0, $7.0))  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:0
+$8: Tile[int32,()] = assume_bounded(x=C_1.0, lower_bound=0, upper_bound=None)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:0
+$8.0: Tile[int32,()] = assume_div_by(x=$8, divisor=64)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:0
+$9: Tile[int32,()] = assume_bounded(x=C_2.0, lower_bound=0, upper_bound=None)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:0
+$9.0: Tile[int32,()] = assume_div_by(x=$9, divisor=64)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:0
+$10: Tile[int32,()] = assume_bounded(x=C_3.0, lower_bound=0, upper_bound=None)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:0
+$10.0: Tile[int32,()] = assume_div_by(x=$10, divisor=8)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:0
+$11: Tile[int32,()] = assume_bounded(x=C_4.0, lower_bound=0, upper_bound=None)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:0
+C{C_0, $8, $9, $10, $11}: Array[float16,(?,?):(?,?)] = make_tensor_view(base_ptr=C_0.0, shape=($8.0, $9.0), strides=($10.0, $11.0))  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:23:0
+$21: Tile[int32,()] = tile_bid(axis=0)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:24:12
+$33: Tile[int32,()] = tile_bid(axis=1)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:25:12
+$59: Tile[float32,(64,64)] = typed_const(value=0.0)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:26:10
+$73: const Tile[int32,()] = typed_const(value=32)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:27:12
+$81: const Tile[int32,()] = typed_const(value=0)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:30:13
+$82: const Tile[int32,()] = typed_const(value=1)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:30:13
+$172: Tile[float32,(64,64)], $token.1: Token, $token.3: Token = for $85 in range($81, $73, $82) (with acc.0: Tile[float32,(64,64)] = $59, $token.0: Token = $token, $token.2: Token = $token)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:30:4
+do ($85: Tile[int32,()], acc.0: Tile[float32,(64,64)], $token.0: Token, $token.2: Token)
+    ($85: Tile[int32,()], acc.0: Tile[float32,(64,64)], $token.0: Token, $token.2: Token):
+    $117{A_0, $0, $1, $2, $3}: PartitionView[Array[float16,(?,?):(?,?)],tile_shape=(64, 32),order=(0, 1),padding_mode=PaddingMode.UNDETERMINED] = make_partition_view(array=A{A_0, $0, $1, $2, $3})  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:31:12
+    $118: Tile[float16,(64,32)], $119: Token = tile_load(view=$117{A_0, $0, $1, $2, $3}, index=($21, $85), token=$token, latency=None, allow_tma=None, memory_order=MemoryOrder.WEAK, memory_scope=MemoryScope.NONE, inbounds=(False, False))  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:31:12
+    $token.4: Token = join_tokens(tokens=($token.0, $119))  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:31:12
+    $151{B_0, $4, $5, $6, $7}: PartitionView[Array[float16,(?,?):(?,?)],tile_shape=(32, 64),order=(0, 1),padding_mode=PaddingMode.UNDETERMINED] = make_partition_view(array=B{B_0, $4, $5, $6, $7})  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:32:12
+    $152: Tile[float16,(32,64)], $153: Token = tile_load(view=$151{B_0, $4, $5, $6, $7}, index=($85, $33), token=$token, latency=None, allow_tma=None, memory_order=MemoryOrder.WEAK, memory_scope=MemoryScope.NONE, inbounds=(False, False))  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:32:12
+    $token.5: Token = join_tokens(tokens=($token.2, $153))  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:32:12
+    $169: Tile[float32,(64,64)] = tile_mma(x=$118, y=$152, acc=acc.0, use_fast_acc=False)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:33:14
+    continue $169, $token.4, $token.5  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:30:4
+$200: Tile[float16,(64,64)] = tile_astype(x=$172, rounding_mode=RoundingMode.RN)  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:36:43
+$207{C_0, $8, $9, $10, $11}: PartitionView[Array[float16,(?,?):(?,?)],tile_shape=(64, 64),order=(0, 1),padding_mode=PaddingMode.UNDETERMINED] = make_partition_view(array=C{C_0, $8, $9, $10, $11})  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:36:4
+$208: Token = tile_store(view=$207{C_0, $8, $9, $10, $11}, index=($21, $33), tile=$200, token=$token, latency=None, allow_tma=None, memory_order=MemoryOrder.WEAK, memory_scope=MemoryScope.NONE, inbounds=(False, False))  // /workspace/claudebolt/claudebolt/examples/cutile_gemm.py:36:4
+return  // <unknown>:0:0

@@ -1,0 +1,24 @@
+{
+  "slug": "triton-tileir-matmul",
+  "files": [
+    "016_tileir_RewriteAssumeWithCudaTile.mlir",
+    "017_tileir_ConvertTritonToCudaTile.mlir",
+    "018_tileir_Inliner.mlir",
+    "019_tileir_Canonicalizer.mlir",
+    "020_tileir_AutoGenMemoryToken.mlir",
+    "021_tileir_FuseFMAPass.mlir",
+    "022_tileir_SynthesizeDebugInfoScopesPass.mlir",
+    "COMPILER_PASSES.txt",
+    "compile_log.txt",
+    "correlation.json",
+    "remarks.json",
+    "resources.json",
+    "run.json",
+    "sass.json",
+    "sources.json",
+    "sources/9e702208_triton_tileir_matmul.py",
+    "stage_final.sass",
+    "stage_final.tileir",
+    "stage_final.ttir"
+  ]
+}

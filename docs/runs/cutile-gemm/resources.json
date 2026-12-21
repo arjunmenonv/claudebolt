@@ -1,0 +1,56 @@
+{
+  "vendor": "nvidia",
+  "arch": "sm_100",
+  "limits": {
+    "name": "sm_100",
+    "regs_per_sm": 65536,
+    "max_regs_per_block": 65536,
+    "max_regs_per_thread": 255,
+    "reg_alloc_gran": 256,
+    "warp_alloc_gran": 4,
+    "warp_size": 32,
+    "max_warps_per_sm": 64,
+    "max_blocks_per_sm": 32,
+    "max_smem_per_sm": 233472,
+    "max_smem_per_block": 232448,
+    "smem_alloc_gran": 128
+  },
+  "kernels": [
+    {
+      "name": "tiled_gemm_Kt2_A2f16_1v8l0_2t1_3i64_p16_A2f16_1v8l0_2t1_3i64_p16_A2f16_1v8l0_2t1_3i64_p16_I1024",
+      "demangled": "tiled_gemm_Kt2_A2f16_1v8l0_2t1_3i64_p16_A2f16_1v8l0_2t1_3i64_p16_A2f16_1v8l0_2t1_3i64_p16_I1024",
+      "short": "tiled_gemm_Kt2_A2f16_1v8l0_2t1_3i64_p16_A2f16_1v8l0_2t1_3i64_p16_A2f16_1v8l0_2t1_3i64_p16_I1024",
+      "regs": 255,
+      "stack_bytes": 0,
+      "shared_bytes": 99620,
+      "local_bytes": 0,
+      "const0_bytes": 1408,
+      "spill_stores": 0,
+      "spill_loads": 0,
+      "barriers": 0,
+      "peak_live_gpr": 127,
+      "peak_live_ugpr": 26,
+      "peak_live_pred": 3,
+      "occupancy": {
+        "arch": "sm_100",
+        "block_threads": 256,
+        "warps_per_block": 8,
+        "block_lim_regs": 1,
+        "block_lim_smem": 2,
+        "block_lim_warps": 8,
+        "block_lim_blocks": 32,
+        "blocks_per_sm": 1,
+        "warps_per_sm": 8,
+        "occupancy_pct": 12.5,
+        "limited_by": [
+          "regs"
+        ],
+        "reg_cap": 255,
+        "over_reg_cap": false
+      }
+    }
+  ],
+  "warnings": [],
+  "primary": "tiled_gemm_Kt2_A2f16_1v8l0_2t1_3i64_p16_A2f16_1v8l0_2t1_3i64_p16_A2f16_1v8l0_2t1_3i64_p16_I1024",
+  "res_usage_raw": "\nResource usage:\n Common:\n  GLOBAL:64 CONSTANT[4]:8\n Function tiled_gemm_Kt2_A2f16_1v8l0_2t1_3i64_p16_A2f16_1v8l0_2t1_3i64_p16_A2f16_1v8l0_2t1_3i64_p16_I1024:\n  REG:255 STACK:0 SHARED:99620 LOCAL:0 CONSTANT[2]:16 CONSTANT[0]:1408 TEXTURE:0 SURFACE:0 SAMPLER:0\n"
+}
