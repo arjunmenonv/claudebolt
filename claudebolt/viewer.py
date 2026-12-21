@@ -34,6 +34,9 @@ DEFAULT_EMBED_BUDGET = 8 * 1024 * 1024
 #: above this, correlation.json is fetched on demand rather than inlined
 CORRELATION_INLINE_BYTES = 2 * 1024 * 1024
 
+#: above this, sass.json is fetched on demand rather than inlined
+SASS_INLINE_BYTES = 2 * 1024 * 1024
+
 LEVEL_LABELS = {
     "llvm": "LLVM IR",
     "mir": "Machine IR",
@@ -41,6 +44,12 @@ LEVEL_LABELS = {
     "ttgir": "TTGIR",
     "tileir": "TileIR",
     "llir": "LLIR",
+    "cutile": "cuTile",
+    "cute": "CuTe MLIR",
+    "cute_nvgpu": "CuTe NVGPU",
+    "nvvm": "NVVM",
+    "nv_tileaa": "NV TileAA",
+    "nv_tileas": "NV TileAS",
 }
 
 
@@ -225,6 +234,30 @@ def build_model(run_dir: Path, embed_budget: int = DEFAULT_EMBED_BUDGET) -> dict
         except json.JSONDecodeError:
             scheduler = None
 
+    # sass.json can be megabytes on big kernels (full per-PC encodings + liveness
+    # + bbcfg); inline it when small, otherwise fetch on demand.
+    sass_path = run_dir / "sass.json"
+    sass: dict[str, Any] | None = None
+    sass_url = ""
+    if sass_path.is_file():
+        if sass_path.stat().st_size <= SASS_INLINE_BYTES:
+            try:
+                sass = json.loads(sass_path.read_text())
+            except json.JSONDecodeError:
+                sass = None
+        if sass is None:
+            sass_url = sass_path.name
+
+    remarks: list[dict[str, Any]] = []
+    remarks_path = run_dir / "remarks.json"
+    if remarks_path.is_file():
+        try:
+            loaded = json.loads(remarks_path.read_text())
+            if isinstance(loaded, list):
+                remarks = loaded
+        except json.JSONDecodeError:
+            remarks = []
+
     passes_txt = ""
     p = run_dir / "COMPILER_PASSES.txt"
     if p.is_file():
@@ -235,9 +268,9 @@ def build_model(run_dir: Path, embed_budget: int = DEFAULT_EMBED_BUDGET) -> dict
     if p.is_file():
         log = p.read_text(errors="replace")
 
-    # Selectable kernel variants for the Stages tab's function filter: one per
-    # template instantiation, carrying the mangled symbol used to slice the IR /
-    # assembly / disassembly and the demangled spelling shown to the user.
+    # Selectable kernel variants for the Stages/Correlate function filter: one
+    # per template instantiation, carrying the mangled symbol used to slice the
+    # IR / assembly / disassembly and the demangled spelling shown to the user.
     variants = [
         {
             "sym": k["name"],
@@ -247,6 +280,15 @@ def build_model(run_dir: Path, embed_budget: int = DEFAULT_EMBED_BUDGET) -> dict
         for k in (resources.get("kernels") or [])
         if k.get("name")
     ]
+    if not variants and sass and sass.get("functions"):
+        s_fns = [fn for fn in sass["functions"] if fn.get("name")]
+        non_int = [fn for fn in s_fns if not fn["name"].startswith("$__internal")]
+        for fn in (non_int or s_fns):
+            variants.append({
+                "sym": fn["name"],
+                "label": fn["name"],
+                "demangled": fn["name"],
+            })
 
     sources = read_sources(run_dir, lazy=lazy)
 
@@ -264,9 +306,10 @@ def build_model(run_dir: Path, embed_budget: int = DEFAULT_EMBED_BUDGET) -> dict
         if correlation is None:
             corr_url = corr_path.name
 
+    meta = run.get("meta") or {}
     return {
         "backend": run.get("backend", "unknown"),
-        "base_dir": (run.get("meta") or {}).get("base_dir", ""),
+        "base_dir": meta.get("base_dir", ""),
         "kernel": run.get("kernel_name", run_dir.name),
         "run_name": run_dir.name,
         "timestamp": run.get("timestamp", ""),
@@ -284,12 +327,18 @@ def build_model(run_dir: Path, embed_budget: int = DEFAULT_EMBED_BUDGET) -> dict
         "resources": resources,
         "mca": mca,
         "scheduler": scheduler,
+        "sass": sass,
+        "sass_url": sass_url,
+        "remarks": remarks,
         "sources": sources,
         "correlation": correlation,
         "correlation_url": corr_url,
         "passes_txt": passes_txt,
         "compile_log": log,
-        "flags": (run.get("meta") or {}).get("flags", {}),
+        "flags": meta.get("flags", {}),
+        "tileiras_verification": meta.get("tileiras_verification"),
+        "tileiras_debug_available": bool(meta.get("tileiras_debug_available", False)),
+        "tool_versions": meta.get("tool_versions", {}),
     }
 
 
@@ -319,6 +368,9 @@ color:var(--fg2);font:inherit;font-size:11px;cursor:pointer}
 .chip.lv-llvm.on{border-color:var(--blue)}.chip.lv-mir.on{border-color:var(--peach)}
 .chip.lv-ttir.on{border-color:var(--green)}.chip.lv-ttgir.on{border-color:var(--mauve)}
 .chip.lv-llir.on{border-color:var(--teal)}.chip.lv-tileir.on{border-color:var(--yellow)}
+.chip.lv-cutile.on{border-color:var(--green)}.chip.lv-cute.on{border-color:var(--peach)}
+.chip.lv-cute_nvgpu.on{border-color:var(--mauve)}.chip.lv-nvvm.on{border-color:var(--teal)}
+.chip.lv-nv_tileaa.on{border-color:var(--yellow)}.chip.lv-nv_tileas.on{border-color:var(--red)}
 #search{width:100%;padding:6px 8px;background:var(--bg);color:var(--fg);
 border:1px solid var(--border);border-radius:4px;font:inherit;font-size:12px}
 .search-wrap{padding:10px 12px;border-bottom:1px solid var(--border)}
@@ -523,38 +575,113 @@ table.sched tr.su.marker td{color:var(--mauve);font-style:italic}
 .sched-info{padding:7px 16px;background:var(--bg2);border-bottom:1px solid var(--border);
 font-size:11px;color:var(--fg)}
 .sched-info .muted{color:var(--muted)}
+.tab.hidden{display:none}
+/* ---- NVIDIA SASS Control / BB CFG / Liveness / Remarks ---- */
+.sass-bar{display:flex;flex-wrap:wrap;gap:8px;padding:7px 14px;background:var(--bg2);
+border-bottom:1px solid var(--border);font-size:11px;align-items:center}
+.sass-bar label{color:var(--muted)}
+.sass-bar select{background:var(--bg);color:var(--fg);border:1px solid var(--border);
+border-radius:4px;padding:3px 7px;font:inherit;font-size:11px;max-width:44ch}
+.sass-bar button{background:transparent;border:1px solid var(--border);color:var(--fg2);
+border-radius:4px;padding:3px 9px;cursor:pointer;font:inherit;font-size:11px}
+.sass-bar button:hover{background:var(--hover);color:var(--fg)}
+.sass-bar button.on{background:var(--surf);color:var(--fg);border-color:var(--blue)}
+.sass-wrap{overflow:auto;max-height:calc(100vh - 245px);border-top:1px solid var(--border)}
+table.sass{border-collapse:collapse;font-size:11px;width:100%;font-variant-numeric:tabular-nums}
+table.sass th,table.sass td{padding:2px 7px;border-bottom:1px solid rgba(69,71,90,.35);
+white-space:nowrap;text-align:left;vertical-align:middle}
+table.sass thead th{position:sticky;top:0;background:var(--bg2);color:var(--fg2);z-index:2;
+border-bottom:1px solid var(--border)}
+table.sass td.r,table.sass th.r{text-align:right}
+table.sass td.pc{color:var(--muted)}
+table.sass td.bb{color:var(--teal);font-size:10px;cursor:pointer}
+table.sass td.bb:hover{text-decoration:underline}
+table.sass td.ins{color:var(--fg);max-width:60ch;overflow:hidden;text-overflow:ellipsis}
+table.sass td.ctrl{color:var(--peach);font-size:10.5px}
+table.sass td.src{color:var(--blue);cursor:pointer;font-size:10.5px}
+table.sass td.src:hover{text-decoration:underline}
+table.sass tr.ctx{opacity:.62}
+table.sass tr.attr{box-shadow:inset 2px 0 0 var(--teal)}
+table.sass tr:hover td{background:var(--hover)}
+table.sass tr.b-wr td{background:rgba(166,227,161,.16)!important}
+table.sass tr.b-rd td{background:rgba(137,180,250,.16)!important}
+table.sass tr.b-wait td{background:rgba(249,226,175,.16)!important}
+.scls{font-size:9px;padding:1px 4px;border-radius:4px;margin-right:5px;display:inline-block;
+background:var(--surf);color:var(--fg2)}
+.scls-TC{background:rgba(250,179,135,.22);color:var(--peach)}
+.scls-TMA{background:rgba(203,166,247,.22);color:var(--mauve)}
+.scls-SMEM,.scls-GMEM{background:rgba(137,180,250,.22);color:var(--blue)}
+.scls-SYNC{background:rgba(249,226,175,.2);color:var(--yellow)}
+.scls-CTRL{background:rgba(243,139,168,.18);color:var(--red)}
+.scls-FALU,.scls-SFU{background:rgba(148,226,213,.2);color:var(--teal)}
+.bchip{display:inline-block;padding:0 4px;border-radius:3px;border:1px solid var(--border);
+font-size:10px;cursor:pointer;margin-right:2px;color:var(--fg2)}
+.bchip:hover{border-color:var(--blue);color:var(--fg)}
+.bchip.on{background:var(--blue);color:var(--bg2);border-color:var(--blue);font-weight:bold}
+.bchip.wr{border-color:rgba(166,227,161,.6);color:var(--green)}
+.bchip.rd{border-color:rgba(137,180,250,.6);color:var(--blue)}
+.bchip.wt{border-color:rgba(249,226,175,.6);color:var(--yellow)}
+.cov-badge{font-size:10.5px;padding:2px 7px;border-radius:9px;background:var(--surf);color:var(--teal)}
+.cfg-svg{overflow:auto;max-height:calc(100vh - 245px);padding:12px;background:var(--bg)}
+.liveness-box{margin:12px 16px;border:1px solid var(--border);border-radius:6px;
+background:var(--bg2);padding:10px 12px;position:relative}
+.liveness-box svg{display:block;width:100%;max-width:1100px;height:auto}
+.liveness-tip{position:fixed;display:none;pointer-events:none;z-index:300;
+background:var(--surf);border:1px solid var(--border);border-radius:5px;
+padding:5px 8px;font-size:10.5px;color:var(--fg);box-shadow:0 4px 12px rgba(0,0,0,.45)}
+.rkind{font-size:10px;padding:1px 6px;border-radius:8px;font-weight:bold}
+.rkind-Passed{background:rgba(166,227,161,.2);color:var(--green)}
+.rkind-Missed{background:rgba(249,226,175,.2);color:var(--yellow)}
+.rkind-Failure{background:rgba(243,139,168,.2);color:var(--red)}
+.rkind-Analysis{background:rgba(137,180,250,.2);color:var(--blue)}
+.slink{color:var(--blue);cursor:pointer;text-decoration:underline dotted}
+.corr-direct{background:rgba(148,226,213,.16);box-shadow:inset 2px 0 0 var(--teal)}
+.sidebar.collapsed,.sidebar.collapsed+.resize-h{display:none}
 """
 
 _JS = r"""
-const M = window.__CB__;
+let M = window.__CB__ || null;
+let Store = null;
 let sel = 0, hideUnchanged = false, split = true, query = "", showSrc = false;
 // A final .s for 144 kernel instantiations is ~19 MB; one <span> per line would
 // wedge the browser, so long artifacts are shown head-first with a raw link.
 const MAX_RENDER_LINES = 5000;
-const activeLevels = new Set(M.levels);
-// Default to the hardware-relevant phases: a real compile runs ~1,800 passes and
-// the frontend/middle-end ones say nothing about the generated machine code.
-const defaultPhases = M.default_phases.filter(p => M.phases.includes(p));
-const activePhases = new Set(defaultPhases.length ? defaultPhases : M.phases);
+let activeLevels = new Set();
+let activePhases = new Set();
 
 const $ = id => document.getElementById(id);
-const esc = s => s.replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 // Inlined runs intern their bodies (`ci` indexes M.contents).  Large runs are
 // lazy: fetch the pass file next to viewer.html and strip its `// Pass:` header.
 const bodyCache = new Map();
 
-// Resolve against the document so it works under /latest/ and behind a proxy.
+function createHttpStore(baseURI){
+  const base = baseURI || document.baseURI;
+  const resolveUrl = name => name.split("/").map(encodeURIComponent).join("/");
+  return {
+    async readText(name){
+      const url = new URL(resolveUrl(name), base).href;
+      const r = await fetch(url);
+      if (!r.ok) throw new Error(`${name}: HTTP ${r.status}`);
+      return await r.text();
+    },
+    async readJson(name){
+      const txt = await this.readText(name);
+      return JSON.parse(txt);
+    },
+  };
+}
+
+// Resolve via the active ArtifactStore so viewer.html, GitHub Pages HTTP runs,
+// and client-side .zip uploads all share the exact same viewer engine.
 async function fetchArtifact(name){
-  const url = new URL(encodeURIComponent(name), document.baseURI).href;
+  if (!Store) Store = createHttpStore(document.baseURI);
   try {
-    const r = await fetch(url);
-    if (r.ok) return await r.text();
-    showLoadError(`${name}: HTTP ${r.status}`);
-    return `could not load ${name} (HTTP ${r.status})`;
+    return await Store.readText(name);
   } catch (e) {
-    showLoadError(`${name}: ${e}. Large runs keep IR on disk — open this page ` +
+    showLoadError(`${name}: ${e.message || e}. Large runs keep IR on disk — open this page ` +
                   `through \`python3 -m claudebolt.serve\`, not as a local file.`);
-    return `could not load ${name}: ${e}`;
+    return `could not load ${name} (${e.message || e})`;
   }
 }
 
@@ -577,9 +704,9 @@ async function passBody(p){
 // ------------------------------------------------------------------ sources
 // `sources.json` lists every file the debug info names, with a copy of each in
 // <run>/sources/ so the page never has to read the user's tree.
-const srcFiles = (M.sources && M.sources.files) || [];
-const asmCounts = (M.sources && M.sources.asm_counts) || {};
-const srcByPath = new Map(srcFiles.map(f => [f.path, f]));
+let srcFiles = [];
+let asmCounts = {};
+let srcByPath = new Map();
 const srcLines = new Map();   // path -> string[]
 let locFiles = new Set();     // files seen in the pass currently on screen
 
@@ -642,18 +769,25 @@ function renderList(){
 // !DILocation(...)` table at the bottom of every dump, which parse_passes
 // keeps with the filtered function.  Resolving it here means the before/after
 // panes can be lined up by *source* line rather than by text.
+// Parse LLVM (!dbg / !DILocation) AND MLIR (#loc / loc(...) / #cuda_tile.di_loc) tables.
 function parseLocs(text){
   const files = new Map(), scopeFile = new Map(), locs = new Map();
+  const mlirRaw = new Map();   // "#locN" -> raw rhs
   for (const ln of text.split("\n")){
-    if (ln.charCodeAt(0) !== 33) continue;             // fast path: not "!"
-    let m = /^!(\d+) = !DIFile\(filename:\s*"([^"]*)"(?:,\s*directory:\s*"([^"]*)")?/.exec(ln);
-    if (m){ files.set(+m[1], m[3] ? m[3] + "/" + m[2] : m[2]); continue; }
-    m = /^!(\d+) = !DILocation\(line:\s*(\d+)(?:,\s*column:\s*(\d+))?(?:,\s*scope:\s*!(\d+))?/.exec(ln);
-    if (m){ locs.set(+m[1], {line:+m[2], col:+(m[3]||0), scope:m[4]?+m[4]:null}); continue; }
-    m = /^!(\d+) = (?:distinct )?!DI\w+\((.*)\)\s*$/.exec(ln);
-    if (m){
-      const f = /\bfile:\s*!(\d+)/.exec(m[2]);
-      if (f) scopeFile.set(+m[1], +f[1]);
+    const c0 = ln.charCodeAt(0);
+    if (c0 === 33){ // "!" LLVM metadata
+      let m = /^!(\d+) = !DIFile\(filename:\s*"([^"]*)"(?:,\s*directory:\s*"([^"]*)")?/.exec(ln);
+      if (m){ files.set(+m[1], m[3] ? m[3] + "/" + m[2] : m[2]); continue; }
+      m = /^!(\d+) = !DILocation\(line:\s*(\d+)(?:,\s*column:\s*(\d+))?(?:,\s*scope:\s*!(\d+))?/.exec(ln);
+      if (m){ locs.set(+m[1], {line:+m[2], col:+(m[3]||0), scope:m[4]?+m[4]:null}); continue; }
+      m = /^!(\d+) = (?:distinct )?!DI\w+\((.*)\)\s*$/.exec(ln);
+      if (m){
+        const f = /\bfile:\s*!(\d+)/.exec(m[2]);
+        if (f) scopeFile.set(+m[1], +f[1]);
+      }
+    } else if (c0 === 35){ // "#" MLIR loc alias
+      const m = /^(#loc\w*)\s*=\s*(.+)$/.exec(ln);
+      if (m) mlirRaw.set(m[1], m[2].trim());
     }
   }
   const out = new Map();
@@ -662,14 +796,44 @@ function parseLocs(text){
     const path = canonPath(file);
     out.set(id, {file: path, line: loc.line, col: loc.col, key: path + ":" + loc.line});
   }
+  const mlirCache = new Map();
+  const resolveMlir = (id, depth) => {
+    if (depth > 10 || !mlirRaw.has(id)) return null;
+    if (mlirCache.has(id)) return mlirCache.get(id);
+    mlirCache.set(id, null);
+    const rhs = mlirRaw.get(id);
+    let res = null;
+    let m = /^loc\("([^"]+)":(\d+):(\d+)\)/.exec(rhs);
+    if (m){
+      const path = canonPath(m[1]);
+      if (m[1] !== "-") res = {file: path, line: +m[2], col: +m[3], key: path + ":" + m[2]};
+    } else if ((m = /^loc\(callsite\((#loc\w+)\s+at\s+(#loc\w+)\)\)/.exec(rhs))){
+      const inner = resolveMlir(m[1], depth + 1);
+      const outer = resolveMlir(m[2], depth + 1);
+      res = inner ? {...inner, rootKey: outer ? (outer.rootKey || outer.key) : inner.key} : outer;
+    } else if ((m = /^#cuda_tile\.di_loc<(#loc\w+)\s+in\s+/.exec(rhs))){
+      res = resolveMlir(m[1], depth + 1);
+    } else if ((m = /#cuda_tile\.di_loc<[^>]*file\s*=\s*"([^"]+)"[^>]*line\s*=\s*(\d+)(?:[^>]*column\s*=\s*(\d+))?/.exec(rhs))){
+      const path = canonPath(m[1]);
+      res = {file: path, line: +m[2], col: +(m[3]||0), key: path + ":" + m[2]};
+    } else if ((m = /^loc\(fused(?:\[[^\]]*\])?\[([^\]]+)\]\)/.exec(rhs))){
+      for (const ref of m[1].matchAll(/#loc\w+/g)){
+        const r = resolveMlir(ref[0], depth + 1);
+        if (r){ res = r; break; }
+      }
+    }
+    mlirCache.set(id, res);
+    return res;
+  };
+  for (const id of mlirRaw.keys()){
+    const r = resolveMlir(id, 0);
+    if (r) out.set(id, r);
+  }
   return out;
 }
 
 // MIR prints its debug location already resolved, as a trailing comment:
 //   ... debug-location !21; hip_runtime.h:253:58 @[ t.hip.cpp:3:11 ]
-// That is the only reliable location info in a pass dump - a function-scope
-// LLVM IR print has no metadata table at all, and the `!N` ids are renumbered
-// from pass to pass, so a bare `!dbg !35` cannot be resolved after the fact.
 const MIR_LOC_RE = /([^\s@\[\];:]+):(\d+):(\d+)/g;
 function mirLoc(line){
   if (!line.includes("debug-location")) return null;
@@ -678,7 +842,6 @@ function mirLoc(line){
   if (!found.length) return null;
   const [, path, ln, col] = found[0];
   const file = canonPath(path);
-  // the last link of the inline chain is the user's own code
   const root = found[found.length-1];
   return {file, line:+ln, col:+col, key: file + ":" + ln,
           rootKey: canonPath(root[1]) + ":" + root[2]};
@@ -689,8 +852,16 @@ function lineLocs(lines, locs){
   return lines.map(ln => {
     const mir = mirLoc(ln);
     if (mir) return mir;
-    const m = /!dbg !(\d+)/.exec(ln);
-    return m ? (locs.get(+m[1]) || null) : null;
+    let m = /!dbg !(\d+)/.exec(ln);
+    if (m) return locs.get(+m[1]) || null;
+    m = /\bloc\((#loc\w+)\)/.exec(ln);
+    if (m) return locs.get(m[1]) || null;
+    m = /\bloc\("([^"]+)":(\d+):(\d+)\)/.exec(ln);
+    if (m && m[1] !== "-"){
+      const path = canonPath(m[1]);
+      return {file: path, line: +m[2], col: +m[3], key: path + ":" + m[2]};
+    }
+    return null;
   });
 }
 
@@ -782,8 +953,12 @@ async function renderDiff(){
   if (idx < 0){ $("diff").innerHTML = '<div class="empty">no pass selected</div>'; return; }
   const cur = M.passes[idx], prev = idx > 0 ? M.passes[idx-1] : null;
   $("passTitle").textContent = `${String(cur.order).padStart(3,'0')} · ${cur.pass_name}`;
-  $("passMeta").textContent =
-    `${cur.level}${cur.scope ? ' · ' + cur.scope : ''} · ${cur.changed ? 'changed' : 'unchanged'}`;
+  const tv = M.tileiras_verification;
+  const tvBadge = tv && tv.available != null
+    ? ` <span class="badge ${tv.ratio >= 0.9 ? 'chg' : ''}" title="${esc(tv.note||'')}">tileiras-debug match ${Math.round((tv.ratio||0)*100)}%</span>`
+    : "";
+  $("passMeta").innerHTML =
+    esc(`${cur.level}${cur.scope ? ' · ' + cur.scope : ''} · ${cur.changed ? 'changed' : 'unchanged'}`) + tvBadge;
   const token = ++diffToken;
   if (M.lazy) $("diff").innerHTML = '<div class="empty">loading…</div>';
   const [prevText, curText] = await Promise.all([
@@ -845,7 +1020,7 @@ async function stageBody(s){
 // The variants come from resources.json, so `sym` is the exact mangled symbol
 // the IR (`define ... @sym(`), assembly (`sym:` .. `.Lfunc_endN:`) and
 // disassembly (`<addr> <sym>:` section) all use.
-const VARIANT_FILTERABLE = new Set(["ll", "s", "disasm"]);
+const VARIANT_FILTERABLE = new Set(["ll", "s", "disasm", "ptx", "sass"]);
 function filterVariant(text, ext, sym){
   if (!sym || !VARIANT_FILTERABLE.has(ext)) return text;
   const lines = text.split("\n");
@@ -865,6 +1040,38 @@ function filterVariant(text, ext, sym){
     for (const l of lines){
       if (!cap){ if (hit(l)){ cap = true; depth = braces(l); out.push(l); if (depth <= 0) cap = false; } continue; }
       out.push(l); depth += braces(l); if (depth <= 0) cap = false;
+    }
+    return out.length ? out.join("\n") : text;
+  }
+  if (ext === "ptx"){
+    const out = []; let cap = false, depth = 0, opened = false;
+    const braces = l => (l.split("{").length - 1) - (l.split("}").length - 1);
+    const re = new RegExp(`\\.entry\\s+${sym.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\(`);
+    for (const l of lines){
+      if (!cap){
+        if (re.test(l)){ cap = true; opened = l.includes("{"); depth = braces(l); out.push(l); }
+        continue;
+      }
+      out.push(l);
+      if (l.includes("{")) opened = true;
+      depth += braces(l);
+      if (opened && depth <= 0) break;
+    }
+    return out.length ? out.join("\n") : text;
+  }
+  if (ext === "sass"){
+    const out = []; let cap = false;
+    const secStart = `.section\t.text.${sym},`;
+    const secStartSp = `.section .text.${sym}`;
+    for (const l of lines){
+      if (!cap){
+        if (l.includes(secStart) || l.includes(secStartSp) || l.trim() === `${sym}:`){
+          cap = true; out.push(l);
+        }
+        continue;
+      }
+      if (/^\s*\.section\s+\.(text|nv)\./.test(l) || /^\/\/-+\s*\.text\./.test(l)) break;
+      out.push(l);
     }
     return out.length ? out.join("\n") : text;
   }
@@ -1023,17 +1230,22 @@ function renderSource(){
 // a few lines of real context pulled from stage_final.{ll,s}, so the scheduler
 // interleaving and register allocation around them stay visible.
 let corrCur = null, corrFile = null, corrData = null, corrPending = null;
-let corrVariant = "";        // mangled symbol to restrict the IR/GCN panes to, or ""
-// pane layout, persisted across re-renders: column fractions and hide flags for
-// [Source, LLVM IR, GCN].  Drag the handles to resize; toggle chips to hide.
+let corrVariant = "";        // mangled symbol to restrict the IR/asm panes to, or ""
+let corrDirect = {ext: "", lines: new Set()};  // direct PTX<->SASS highlights
+// pane layout, persisted across re-renders: column fractions and hide flags
 let corrFracs = [1, 1, 1];
 let corrHidden = [false, false, false];
 const corrStageLines = {};   // ext -> string[] of the whole stage artifact
 const corrRangeCache = {};   // "ext\0sym" -> [[start,end],...] line ranges of that symbol
 
+function corrPanes(){
+  const ps = (corrData && corrData.panes) || (M.correlation && M.correlation.panes);
+  if (Array.isArray(ps) && ps.length >= 3) return ps;
+  return [{ext:"src", label:"Source"}, {ext:"ll", label:"LLVM IR"}, {ext:"s", label:"GCN"}];
+}
+
 // Line ranges (1-based, inclusive) that a single kernel instantiation occupies
-// in the whole .ll / .s, so a source line's matches can be filtered down to the
-// picked variant.  Mirrors filterVariant's boundary logic.
+// in the whole .ll / .s / .ptx / .sass artifact.
 function symbolRanges(all, ext, sym){
   const ck = ext + "\u0000" + sym;
   if (corrRangeCache[ck]) return corrRangeCache[ck];
@@ -1049,6 +1261,33 @@ function symbolRanges(all, ext, sym){
         if (hit(l)){ start = i + 1; depth = braces(l); if (depth <= 0){ ranges.push([start, i + 1]); start = -1; } }
       } else { depth += braces(l); if (depth <= 0){ ranges.push([start, i + 1]); start = -1; } }
     }
+  } else if (ext === "ptx"){
+    const re = new RegExp(`\\.entry\\s+${sym.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\(`);
+    const braces = l => (l.split("{").length - 1) - (l.split("}").length - 1);
+    let start = -1, depth = 0, opened = false;
+    for (let i = 0; i < all.length; i++){
+      const l = all[i];
+      if (start < 0){
+        if (re.test(l)){ start = i + 1; opened = l.includes("{"); depth = braces(l); }
+      } else {
+        if (l.includes("{")) opened = true;
+        depth += braces(l);
+        if (opened && depth <= 0){ ranges.push([start, i + 1]); start = -1; opened = false; }
+      }
+    }
+    if (start >= 0) ranges.push([start, all.length]);
+  } else if (ext === "sass"){
+    let start = -1;
+    for (let i = 0; i < all.length; i++){
+      const l = all[i];
+      if (start < 0){
+        if (l.includes(`.section\t.text.${sym},`) || l.includes(`.section .text.${sym}`) || l.trim() === `${sym}:`)
+          start = i + 1;
+      } else if (/^\s*\.section\s+\.(text|nv)\./.test(l) || /^\/\/-+\s*\.text\./.test(l)){
+        ranges.push([start, i]); start = -1;
+      }
+    }
+    if (start >= 0) ranges.push([start, all.length]);
   } else if (ext === "s"){
     let start = -1;
     for (let i = 0; i < all.length; i++){
@@ -1066,19 +1305,27 @@ function loadCorrelation(){
   if (corrData) return Promise.resolve(corrData);
   if (M.correlation){ corrData = M.correlation; return Promise.resolve(corrData); }
   if (!M.correlation_url) return Promise.resolve(null);
-  if (!corrPending)
-    corrPending = fetch(M.correlation_url).then(r => r.ok ? r.json() : null)
-                                          .then(d => (corrData = d));
+  if (!corrPending){
+    if (!Store) Store = createHttpStore(document.baseURI);
+    corrPending = Store.readJson(M.correlation_url).then(d => (corrData = d), () => null);
+  }
   return corrPending;
 }
 
-// The whole .ll / .s, split into lines and cached, so a window can be cut
+// The whole stage artifact, split into lines and cached, so a window can be cut
 // around any matched line number.  Reuses the Stages tab's fetch + cache.
 function stageLinesByExt(ext){
   if (corrStageLines[ext]) return Promise.resolve(corrStageLines[ext]);
   const s = (M.stages || []).find(x => x.ext === ext);
   if (!s) return Promise.resolve(null);
   return Promise.resolve(stageBody(s)).then(t => (corrStageLines[ext] = t.split("\n")));
+}
+
+function allRegions(){
+  if (sassData && sassData.regions && sassData.regions.length) return sassData.regions;
+  if (M.sass && M.sass.regions && M.sass.regions.length) return M.sass.regions;
+  if (M.sources && M.sources.regions && M.sources.regions.length) return M.sources.regions;
+  return [];
 }
 
 function renderCorrelate(){
@@ -1092,52 +1339,79 @@ function renderCorrelate(){
   if (!ordered.length){ el.innerHTML = '<div class="empty">no source available</div>'; return; }
   if (corrFile === null) corrFile = ordered[0].path;
   const f = srcByPath.get(corrFile);
+  const panes = corrPanes();
+  const p1 = panes[1], p2 = panes[2];
 
   const tabs = `<div class="tabs">${ordered.map(f2 =>
     `<div class="tab ${f2.path===corrFile?'on':''}" data-p="${esc(f2.path)}" ` +
     `title="${esc(f2.path)}">${esc(f2.name)}</div>`).join("")}</div>`;
 
   const variants = M.variants || [];
+  const regions = allRegions();
   const picker = () => {
-    if (variants.length < 2) return "";
-    const opts = [`<option value="">All variants (${variants.length})</option>`]
-      .concat(variants.map(v =>
-        `<option value="${esc(v.sym)}" title="${esc(v.demangled)}" ` +
-        `${v.sym===corrVariant?"selected":""}>${esc(v.label)}</option>`));
-    return `<div class="variant-bar"><label>kernel</label>` +
-           `<select id="corrVariantSel">${opts.join("")}</select>` +
-           `<span class="muted">restricts the IR / GCN panes to one instantiation</span></div>`;
+    if (variants.length < 2 && !regions.length) return "";
+    let h = `<div class="variant-bar">`;
+    if (variants.length >= 2){
+      const opts = [`<option value="">All variants (${variants.length})</option>`]
+        .concat(variants.map(v =>
+          `<option value="${esc(v.sym)}" title="${esc(v.demangled)}" ` +
+          `${v.sym===corrVariant?"selected":""}>${esc(v.label)}</option>`));
+      h += `<label>kernel</label><select id="corrVariantSel">${opts.join("")}</select>`;
+    }
+    if (regions.length){
+      const ropts = [`<option value="">Jump to marked region…</option>`]
+        .concat(regions.map((r, i) =>
+          `<option value="${i}">${esc(r.name)} (L${r.start_line}\u2013${r.end_line})</option>`));
+      h += `<label>region</label><select id="corrRegionSel">${ropts.join("")}</select>`;
+    }
+    return h + `</div>`;
   };
 
   const paneToggles = () =>
     `<div class="pane-toggles"><span class="muted">panes</span>` +
-    ["Source", "LLVM IR", "GCN"].map((nm, i) =>
-      `<button class="ptog${corrHidden[i] ? "" : " on"}" data-i="${i}">${nm}</button>`).join("") +
+    [panes[0].label, p1.label, p2.label].map((nm, i) =>
+      `<button class="ptog${corrHidden[i] ? "" : " on"}" data-i="${i}">${esc(nm)}</button>`).join("") +
     `<span class="muted">drag the dividers to resize</span></div>`;
 
+  const directNote = (p1.ext === "ptx" && p2.ext === "sass")
+    ? " PTX \u2194 SASS links use exact <code>nvdisasm -gp</code> line maps." : "";
   const shell = srcBody =>
     `${tabs}${picker()}${paneToggles()}` +
-    `<div class="corr-hint">Click any line — Source, LLVM IR or GCN — to correlate the ` +
-    `other two. Reverse directions need the full IR / GCN, so pick a kernel above on a ` +
-    `multi-variant run.</div>` +
+    `<div class="corr-hint">Click any line — ${esc(panes[0].label)}, ${esc(p1.label)} or ${esc(p2.label)} — to correlate the ` +
+    `other two.${directNote}</div>` +
     `<div class="tri">` +
-    `<div class="tripane"><h3>Source &mdash; ${esc(f.name)}</h3>` +
+    `<div class="tripane"><h3>${esc(panes[0].label)} &mdash; ${esc(f.name)}</h3>` +
       `<pre id="corrSrc">${srcBody}</pre></div>` +
-    `<div class="tripane"><h3 id="corrLlHead">LLVM IR</h3>` +
-      `<div class="corr-nav"><button onclick="corrNavStep('corrLl',-1)">Prev</button>` +
-      `<span class="pos"></span><button onclick="corrNavStep('corrLl',1)">Next</button></div>` +
-      `<pre id="corrLl"></pre></div>` +
-    `<div class="tripane"><h3 id="corrSHead">GCN assembly</h3>` +
-      `<div class="corr-nav"><button onclick="corrNavStep('corrS',-1)">Prev</button>` +
-      `<span class="pos"></span><button onclick="corrNavStep('corrS',1)">Next</button></div>` +
-      `<pre id="corrS"></pre></div></div>`;
+    `<div class="tripane"><h3 id="corrP1Head">${esc(p1.label)}</h3>` +
+      `<div class="corr-nav"><button onclick="corrNavStep('corrP1',-1)">Prev</button>` +
+      `<span class="pos"></span><button onclick="corrNavStep('corrP1',1)">Next</button></div>` +
+      `<pre id="corrP1"></pre></div>` +
+    `<div class="tripane"><h3 id="corrP2Head">${esc(p2.label)}</h3>` +
+      `<div class="corr-nav"><button onclick="corrNavStep('corrP2',-1)">Prev</button>` +
+      `<span class="pos"></span><button onclick="corrNavStep('corrP2',1)">Next</button></div>` +
+      `<pre id="corrP2"></pre></div></div>`;
 
   const bindTabs = () => {
     el.querySelectorAll(".tab").forEach(t =>
-      t.onclick = () => { corrFile = t.dataset.p; corrCur = null; renderCorrelate(); });
+      t.onclick = () => { corrFile = t.dataset.p; corrCur = null; corrDirect = {ext:"", lines:new Set()}; renderCorrelate(); });
     const sv = $("corrVariantSel");
     if (sv) sv.onchange = () => { corrVariant = sv.value; showCorrPanes(); };
-    // hide / show a pane; never let the last visible one be hidden
+    const rs = $("corrRegionSel");
+    if (rs) rs.onchange = () => {
+      if (rs.value === "") return;
+      const r = regions[+rs.value];
+      if (r && r.file){
+        pivotToKey(`${canonPath(r.file)}:${r.start_line}`, {scrollSource: true});
+        // Pick first attributed source line in region if start_line is a comment
+        for (let ln = r.start_line; ln <= r.end_line; ln++){
+          const k = `${canonPath(r.file)}:${ln}`;
+          if ((corrData && corrData.map && corrData.map[k]) || (asmCounts[k] > 0)){
+            pivotToKey(k, {scrollSource: true});
+            break;
+          }
+        }
+      }
+    };
     el.querySelectorAll(".ptog").forEach(b => b.onclick = () => {
       const i = +b.dataset.i, hiding = !corrHidden[i];
       if (hiding && corrHidden.filter(h => !h).length <= 1) return;
@@ -1145,9 +1419,10 @@ function renderCorrelate(){
       b.classList.toggle("on", !hiding);
       initTriResize();
     });
-    initTriResize();  // (re)insert the drag handles + apply the saved layout
+    initTriResize();
   };
 
+  if (!corrData && M.correlation) corrData = M.correlation;
   const lines = sourceLines(f.path);
   if (!lines || !corrData){
     el.innerHTML = shell('loading…');
@@ -1169,9 +1444,9 @@ function renderCorrelate(){
 
   el.innerHTML = shell(src);
   bindTabs();
-  // Clicking a source line pivots the whole tab to it (source -> IR / GCN).
   el.querySelectorAll(".corrrow").forEach(r => r.onclick = () => {
     const key = r.dataset.key;
+    corrDirect = {ext: "", lines: new Set()};
     pivotToKey((corrCur === key) ? null : key);
   });
   showCorrPanes();
@@ -1186,36 +1461,30 @@ const CORR_VARIANT_GAP =
   'maps into other instantiations; pick "All variants" to see them</span>';
 
 function showCorrPanes(){
+  const panes = corrPanes();
+  const p1 = panes[1], p2 = panes[2];
   const hit = corrCur ? (corrData.map || {})[corrCur] : null;
-  updateCorrHeads(hit);
-  fillCorrPane("corrLl", "ll", hit);
-  fillCorrPane("corrS", "s", hit);
+  updateCorrHeads(hit, p1, p2);
+  fillCorrPane("corrP1", p1.ext, hit);
+  fillCorrPane("corrP2", p2.ext, hit);
 }
 
-// per-pane navigation state for prev/next on highlighted matches
 const _corrNav = {};
 
-// The reverse index: which source line a generated (IR / GCN) line came from.
-// keys[] interns the "path:line" strings so the per-line maps stay small.
 function srcKeyForGen(ext, n){
   if (!corrData) return null;
-  const idxMap = ext === "ll" ? corrData.ll_index : corrData.s_index;
+  const idxMap = corrData[ext + "_index"];
   if (!idxMap) return null;
   const idx = idxMap[n];
   if (idx === undefined || idx === null) return null;
   return (corrData.keys || [])[idx] || null;
 }
 
-// Re-anchor the whole tab on a source line `key` ("path:line"), regardless of
-// which pane the click came from.  Everything is anchored on the source line,
-// so this single pivot drives all six directions (src<->ll<->s).
 function pivotToKey(key, opts){
   opts = opts || {};
   if (key){
     const path = key.slice(0, key.lastIndexOf(":"));
     if (path && path !== corrFile && srcByPath.has(path)){
-      // the line belongs to another source file: switch to its tab, then
-      // renderCorrelate repaints the source pane and calls showCorrPanes
       corrCur = key;
       corrFile = path;
       renderCorrelate();
@@ -1228,8 +1497,6 @@ function pivotToKey(key, opts){
   showCorrPanes();
 }
 
-// Move the source pane's selection highlight to corrCur without re-rendering it
-// (so its scroll position is preserved on same-file pivots).
 function syncSourceSel(scroll){
   const srcEl = $("corrSrc");
   if (!srcEl) return;
@@ -1242,11 +1509,23 @@ function syncSourceSel(scroll){
   }
 }
 
-// Make every generated line clickable: clicking pivots back to its source line.
 function bindGenClicks(el, ext){
   el.querySelectorAll(".corrgen").forEach(row => row.onclick = () => {
-    const key = srcKeyForGen(ext, +row.dataset.n);
+    const n = +row.dataset.n;
+    const panes = corrPanes();
+    const p1 = panes[1], p2 = panes[2];
+    if (ext === "ptx" && p2.ext === "sass" && corrData && corrData.ptx_to_sass){
+      const linked = corrData.ptx_to_sass[String(n)] || corrData.ptx_to_sass[n] || [];
+      corrDirect = {ext: "sass", lines: new Set(linked.map(Number))};
+    } else if (ext === "sass" && p1.ext === "ptx" && corrData && corrData.sass_to_ptx){
+      const linked = corrData.sass_to_ptx[String(n)] ?? corrData.sass_to_ptx[n];
+      corrDirect = {ext: "ptx", lines: new Set(linked != null ? [Number(linked)] : [])};
+    } else {
+      corrDirect = {ext: "", lines: new Set()};
+    }
+    const key = srcKeyForGen(ext, n);
     if (key) pivotToKey(key, {scrollSource: true});
+    else showCorrPanes();
   });
 }
 
@@ -1254,18 +1533,16 @@ function fillCorrPane(id, ext, hit){
   const el = $(id);
   if (!el) return;
   const nums = hit ? (hit[ext] || []).map(x => x[0]) : [];
+  const direct = corrDirect.ext === ext ? corrDirect.lines : new Set();
   const varFilter = corrVariant && VARIANT_FILTERABLE.has(ext);
-  // Nothing to anchor on and no variant to bound the size: prompt for a pick.
-  // (Rendering the whole unfiltered .ll / .s would be tens of MB of DOM.)
-  if (!corrCur && !varFilter){ el.innerHTML = CORR_NONE; _corrNav[id] = null; return; }
+  if (!corrCur && !direct.size && !varFilter){ el.innerHTML = CORR_NONE; _corrNav[id] = null; return; }
   stageLinesByExt(ext).then(all => {
     if ($(id) !== el) return;
     if (!all){
-      // full stage text not shipped: fall back to the matched snippets
-      if (!corrCur){ el.innerHTML = CORR_NONE; _corrNav[id] = null; return; }
+      if (!corrCur && !direct.size){ el.innerHTML = CORR_NONE; _corrNav[id] = null; return; }
       if (!nums.length){ el.innerHTML = CORR_GAP; _corrNav[id] = null; return; }
       el.innerHTML = hit[ext].map(([n, text]) =>
-          `<span class="ln hitline corrgen" data-n="${n}"><span class="g">${n}</span>` +
+          `<span class="ln hitline corrgen${direct.has(n)?' corr-direct':''}" data-n="${n}"><span class="g">${n}</span>` +
           `${esc(text)}</span>`).join("");
       bindGenClicks(el, ext);
       return;
@@ -1275,31 +1552,32 @@ function fillCorrPane(id, ext, hit){
       const rg = symbolRanges(all, ext, corrVariant);
       use = nums.filter(n => inRanges(n, rg));
     }
-    // A pivot is active but nothing here maps to it: explain the gap rather
-    // than dumping the whole (possibly tens-of-MB) stage into the DOM.
-    if (corrCur && !use.length){
+    if (corrCur && !use.length && !direct.size){
       el.innerHTML = varFilter ? CORR_VARIANT_GAP : CORR_GAP;
       _corrNav[id] = null;
       return;
     }
-    // the render window: the picked variant's line range, else the whole file
-    // (only reached without a pivot when a variant bounds the size)
     let rangeStart = 1, rangeEnd = all.length;
     if (varFilter){
       const rg = symbolRanges(all, ext, corrVariant);
       if (rg.length){ rangeStart = rg[0][0]; rangeEnd = rg[rg.length-1][1]; }
+    } else if (all.length > MAX_RENDER_LINES && (use.length || direct.size)){
+      const allHits = [...use, ...direct].sort((a,b) => a - b);
+      rangeStart = Math.max(1, allHits[0] - 40);
+      rangeEnd = Math.min(all.length, allHits[allHits.length-1] + 40);
+      if (rangeEnd - rangeStart > MAX_RENDER_LINES) rangeEnd = rangeStart + MAX_RENDER_LINES;
     }
-    // render the range, highlighting the correlated lines; every line is a
-    // pivot point (.corrgen) so the reverse directions work from here
     const hits = new Set(use);
     let rows = "";
-    for (let n = rangeStart; n <= rangeEnd; n++)
-      rows += `<span class="ln corrgen${hits.has(n)?' hitline':''}" data-n="${n}">` +
+    for (let n = rangeStart; n <= rangeEnd; n++){
+      const cls = `ln corrgen${hits.has(n)?' hitline':''}${direct.has(n)?' corr-direct':''}`;
+      rows += `<span class="${cls}" data-n="${n}">` +
               `<span class="g">${n}</span>${esc(all[n-1] ?? "")}</span>`;
+    }
     el.innerHTML = rows;
     bindGenClicks(el, ext);
-    // set up prev/next navigation over the highlighted matches
-    const sorted = [...hits].sort((a,b) => a - b);
+    const navSet = direct.size ? direct : hits;
+    const sorted = [...navSet].filter(n => n >= rangeStart && n <= rangeEnd).sort((a,b) => a - b);
     _corrNav[id] = {sorted, cur: -1, el};
     if (sorted.length) corrNavJump(id, 0);
   });
@@ -1312,7 +1590,6 @@ function corrNavJump(id, idx){
   const n = nav.sorted[nav.cur];
   const row = nav.el.querySelector(`[data-n="${n}"]`);
   if (row) row.scrollIntoView({block:"center", behavior:"smooth"});
-  // update the nav bar counter in the pane header
   const counter = nav.el.closest(".tripane")?.querySelector(".corr-nav .pos");
   if (counter) counter.textContent = `${nav.cur+1} / ${nav.sorted.length}`;
 }
@@ -1323,16 +1600,17 @@ function corrNavStep(id, dir){
   corrNavJump(id, nav.cur + dir);
 }
 
-function updateCorrHeads(hit){
+function updateCorrHeads(hit, p1, p2){
   const head = (id, label, kept, total) => {
     const e = $(id);
     if (!e) return;
     e.innerHTML = !hit ? esc(label)
-      : `${esc(label)} <span class="muted">${total.toLocaleString()} line` +
+      : `${esc(label)} <span class="muted">${(total||0).toLocaleString()} line` +
         `${total===1?'':'s'}${kept < total ? ` (first ${kept})` : ""}</span>`;
   };
-  head("corrLlHead", "LLVM IR", hit ? hit.ll.length : 0, hit ? hit.ll_total : 0);
-  head("corrSHead", "GCN assembly", hit ? hit.s.length : 0, hit ? hit.s_total : 0);
+  const a1 = (hit && hit[p1.ext]) || [], a2 = (hit && hit[p2.ext]) || [];
+  head("corrP1Head", p1.label, a1.length, hit ? (hit[p1.ext + "_total"] ?? a1.length) : 0);
+  head("corrP2Head", p2.label, a2.length, hit ? (hit[p2.ext + "_total"] ?? a2.length) : 0);
 }
 
 let mcaVariant = "";    // mangled symbol; empty = primary
@@ -1481,6 +1759,10 @@ function renderText(id, text){
     : '<div class="empty">nothing to show</div>';
 }
 
+function isNvidiaRun(){
+  return (M.resources && M.resources.vendor === "nvidia") || Boolean(M.sass || M.sass_url);
+}
+
 function renderBanner(){
   const k = (M.resources.kernels||[])[0];
   const kname = (k && k.short) || M.kernel;
@@ -1489,7 +1771,23 @@ function renderBanner(){
                  `<span class="v kname" title="${esc((k&&k.name)||M.kernel)}">${esc(kname)}</span></div>`];
   if (M.resources.arch)
     parts.push(`<div class="kv"><span class="k">arch</span><span class="v">${esc(M.resources.arch)}</span></div>`);
-  if (k){
+  if (k && M.resources.vendor === "nvidia"){
+    const o = k.occupancy || {};
+    const live = (k.peak_live_gpr != null || k.peak_live_ugpr != null)
+      ? `${k.peak_live_gpr ?? '-'}G/${k.peak_live_ugpr ?? '-'}U` : null;
+    const spills = (k.spill_stores || 0) + (k.spill_loads || 0);
+    const stkLoc = (k.stack_bytes || 0) + (k.local_bytes || 0);
+    parts.push(
+      `<div class="kv"><span class="k">Regs</span><span class="v ${o.over_reg_cap?'bad':''}">${k.regs ?? '-'}</span></div>`,
+      live ? `<div class="kv"><span class="k">Peak Live</span><span class="v">${live}</span></div>` : "",
+      `<div class="kv"><span class="k">Shared</span><span class="v">${(k.shared_bytes||0).toLocaleString()} B</span></div>`,
+      `<div class="kv"><span class="k">Stack/Local</span><span class="v ${stkLoc?'warn':''}">${stkLoc} B</span></div>`,
+      `<div class="kv"><span class="k">Spills</span><span class="v ${spills?'bad':''}">${k.spill_stores||0}st/${k.spill_loads||0}ld</span></div>`,
+      `<div class="kv"><span class="k">Blocks/SM</span><span class="v">${o.blocks_per_sm ?? '-'}</span></div>`,
+      `<div class="kv"><span class="k">Warps/SM</span><span class="v ${o.warps_per_sm<4?'warn':''}">${o.warps_per_sm ?? '-'}</span></div>`,
+      `<div class="kv"><span class="k">Occupancy</span><span class="v">${o.occupancy_pct != null ? o.occupancy_pct + '%' : '-'}</span></div>`,
+      `<div class="kv"><span class="k">limited by</span><span class="v">${esc((o.limited_by||[]).join(', '))}</span></div>`);
+  } else if (k){
     const cap = (M.resources.limits||{}).vgpr_per_thread_cap || 255;
     const o = k.occupancy || {};
     parts.push(
@@ -1502,13 +1800,14 @@ function renderBanner(){
       `<div class="kv"><span class="k">waves/SIMD</span><span class="v ${o.waves_per_simd<2?'warn':''}">${o.waves_per_simd ?? '?'}</span></div>`,
       `<div class="kv"><span class="k">limited by</span><span class="v">${esc((o.limited_by||[]).join(', '))}</span></div>`);
   }
-  $("banner").innerHTML = parts.join("");
+  $("banner").innerHTML = parts.filter(Boolean).join("");
   $("warnings").innerHTML = warningsHTML();
 }
 
 const WARN_LABELS = {
   spill: "kernels spill registers",
   over_vgpr_cap: "kernels exceed the VGPR encoding cap",
+  over_reg_cap: "kernels exceed the register cap",
   no_metadata: "resource metadata missing",
 };
 
@@ -1544,9 +1843,38 @@ function warningsHTML(){
   return out;
 }
 
+let remarkFilter = "All";
 function renderResources(){
   const ks = M.resources.kernels || [];
-  if (!ks.length){ $("resources").innerHTML = '<div class="empty">no resource metadata</div>'; return; }
+  const el = $("resources");
+  if (!ks.length && !(M.remarks && M.remarks.length)){
+    el.innerHTML = '<div class="empty">no resource metadata</div>'; return;
+  }
+  const label = k => `<td class="l kname" title="${esc(k.name)}">${esc(k.short || k.name)}</td>`;
+  if (M.resources.vendor === "nvidia"){
+    const cols = ["regs","peak_live_gpr","peak_live_ugpr","peak_live_pred","shared_bytes",
+                  "stack_bytes","local_bytes","const0_bytes","spill_stores","spill_loads","barriers"];
+    const occ = ["block_threads","warps_per_block","block_lim_regs","block_lim_smem",
+                 "block_lim_warps","block_lim_blocks","blocks_per_sm","warps_per_sm",
+                 "occupancy_pct","limited_by"];
+    const fmt = v => Array.isArray(v) ? v.join(", ") : (v ?? "-");
+    let html = "";
+    if (ks.length){
+      html += `<div class="section-title">Kernel resources (NVIDIA)</div><table class="res">
+        <tr><th class="l">kernel</th>${cols.map(c=>`<th>${esc(c)}</th>`).join("")}</tr>
+        ${ks.map(k=>`<tr>${label(k)}${cols.map(c=>`<td>${esc(String(fmt(k[c])))}</td>`).join("")}</tr>`).join("")}
+        </table>
+        <div class="section-title">Static occupancy (per SM)</div><table class="res">
+        <tr><th class="l">kernel</th>${occ.map(c=>`<th>${esc(c)}</th>`).join("")}</tr>
+        ${ks.map(k=>`<tr>${label(k)}${occ.map(c=>`<td>${esc(String(fmt((k.occupancy||{})[c])))}</td>`).join("")}</tr>`).join("")}
+        </table>`;
+    }
+    html += `<div id="nvLiveness"></div>` + remarksSectionHTML();
+    el.innerHTML = html;
+    bindRemarksUI(el);
+    renderLivenessChart($("nvLiveness"), ks[0]);
+    return;
+  }
   const cols = ["vgpr","agpr","sgpr","lds_bytes","scratch_bytes","kernarg_bytes",
                 "vgpr_spills","sgpr_spills","max_flat_workgroup_size"];
   const LDS_TIP = "This is the static LDS (group_segment_fixed_size from .amdgpu_metadata). " +
@@ -1557,12 +1885,7 @@ function renderResources(){
   };
   const occ = ["warps_per_block","block_lim_regs","block_lim_sgpr","block_lim_lds",
                "block_lim_waves","blocks_per_wgp","warps_per_wgp","waves_per_simd"];
-  // the mangled symbol is 200+ characters and identical for the first 60 of
-  // them across instantiations; show the demangled short form, keep the
-  // symbol in the tooltip
-  const label = k => `<td class="l kname" title="${esc(k.name)}">`  +
-                     `${esc(k.short || k.name)}</td>`;
-  $("resources").innerHTML =
+  el.innerHTML =
     `<div class="section-title">Kernel resources</div><table class="res">
       <tr><th class="l">kernel</th>${cols.map(c=>`<th>${colLabels[c]||c}</th>`).join("")}</tr>
       ${ks.map(k=>`<tr>${label(k)}${cols.map(c=>`<td>${esc(String(k[c]))}</td>`).join("")}</tr>`).join("")}
@@ -1572,6 +1895,431 @@ function renderResources(){
       ${ks.map(k=>`<tr>${label(k)}${occ.map(c=>
          `<td>${esc(String((k.occupancy||{})[c] ?? '-'))}</td>`).join("")}</tr>`).join("")}
      </table>`;
+}
+
+function renderLivenessChart(container, kernel){
+  if (!container) return;
+  loadSass().then(s => {
+    if (!container.isConnected || !s || !s.available || !(s.functions||[]).length) return;
+    const fn = pickDefaultSassFn(s);
+    const instrs = (fn && fn.instrs) || [];
+    if (!instrs.some(ins => ins.live && (ins.live.GPR != null || ins.live.UGPR != null))) return;
+    const W = 920, H = 210, pl = 44, pr = 18, pt = 18, pb = 28;
+    const pw = W - pl - pr, ph = H - pt - pb;
+    const maxG = Math.max(1, (kernel && kernel.regs) || 0, ...instrs.map(i => (i.live||{}).GPR || 0));
+    const maxU = Math.max(0, ...instrs.map(i => (i.live||{}).UGPR || 0));
+    const yMax = Math.max(maxG, maxU, 16);
+    const xAt = i => pl + (instrs.length > 1 ? (i / (instrs.length - 1)) * pw : pw / 2);
+    const yAt = v => pt + ph - (v / yMax) * ph;
+    const poly = key => instrs.map((ins, i) => `${xAt(i).toFixed(1)},${yAt((ins.live||{})[key]||0).toFixed(1)}`).join(" ");
+    const grid = [0, 0.25, 0.5, 0.75, 1].map(f => {
+      const y = pt + ph * (1 - f), val = Math.round(yMax * f);
+      return `<line x1="${pl}" x2="${W-pr}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="#45475a" stroke-width="0.7"/>` +
+             `<text x="${pl-6}" y="${(y+3).toFixed(1)}" text-anchor="end" fill="#a6adc8" font-size="10">${val}</text>`;
+    }).join("");
+    const allocLine = (kernel && kernel.regs)
+      ? `<line x1="${pl}" x2="${W-pr}" y1="${yAt(kernel.regs).toFixed(1)}" y2="${yAt(kernel.regs).toFixed(1)}" stroke="#f38ba8" stroke-dasharray="4 3" stroke-width="1"/>` +
+        `<text x="${W-pr-2}" y="${(yAt(kernel.regs)-3).toFixed(1)}" text-anchor="end" fill="#f38ba8" font-size="9">alloc=${kernel.regs}</text>`
+      : "";
+    const peakG = (fn.peaks || {}).GPR, peakU = (fn.peaks || {}).UGPR;
+    const svg = `<svg viewBox="0 0 ${W} ${H}" font-family="monospace">
+      ${grid}${allocLine}
+      <polyline fill="none" stroke="#89b4fa" stroke-width="1.5" points="${poly('GPR')}"/>
+      ${maxU > 0 ? `<polyline fill="none" stroke="#94e2d5" stroke-width="1.3" points="${poly('UGPR')}"/>` : ""}
+      <line id="lvCursor" x1="0" x2="0" y1="${pt}" y2="${pt+ph}" stroke="#f9e2af" stroke-width="1" visibility="hidden"/>
+      <text x="${pl}" y="${H-8}" fill="#a6adc8" font-size="10">PC 0x${instrs[0].pc_hex}</text>
+      <text x="${W-pr}" y="${H-8}" text-anchor="end" fill="#a6adc8" font-size="10">PC 0x${instrs[instrs.length-1].pc_hex} (${instrs.length} instrs)</text>
+      <rect id="lvHit" x="${pl}" y="${pt}" width="${pw}" height="${ph}" fill="transparent" style="cursor:crosshair"/>
+    </svg>`;
+    container.innerHTML = `<div class="section-title">Live register pressure profile (<code>nvdisasm -plr -lrm=narrow</code>)</div>
+      <div class="liveness-box">
+        <div style="font-size:11px;margin-bottom:6px;display:flex;gap:14px">
+          <span style="color:#89b4fa">\u2501 GPR (peak ${peakG ?? '-'})</span>
+          ${maxU > 0 ? `<span style="color:#94e2d5">\u2501 UGPR (peak ${peakU ?? '-'})</span>` : ""}
+          <span class="muted">fn: ${esc(fn.name)}</span>
+        </div>
+        ${svg}<div class="liveness-tip" id="lvTip"></div>
+      </div>`;
+    const hit = container.querySelector("#lvHit"), cur = container.querySelector("#lvCursor"), tip = container.querySelector("#lvTip");
+    if (hit && cur && tip){
+      hit.onmousemove = e => {
+        const rc = hit.getBoundingClientRect();
+        const frac = Math.max(0, Math.min(1, (e.clientX - rc.left) / rc.width));
+        const idx = Math.round(frac * (instrs.length - 1));
+        const ins = instrs[idx];
+        const x = xAt(idx);
+        cur.setAttribute("x1", x); cur.setAttribute("x2", x); cur.setAttribute("visibility", "visible");
+        tip.style.display = "block";
+        tip.style.left = Math.min(window.innerWidth - 260, e.clientX + 12) + "px";
+        tip.style.top = Math.max(8, e.clientY - 40) + "px";
+        tip.textContent = `0x${ins.pc_hex} ${ins.opcode} | GPR=${(ins.live||{}).GPR??'-'} UGPR=${(ins.live||{}).UGPR??'-'} PRED=${(ins.live||{}).PRED??'-'}`;
+      };
+      hit.onmouseleave = () => { cur.setAttribute("visibility", "hidden"); tip.style.display = "none"; };
+    }
+  });
+}
+
+function remarksSectionHTML(){
+  const rs = M.remarks || [];
+  if (!rs.length) return "";
+  const counts = {All: rs.length};
+  for (const r of rs){ const k = r.kind || "Analysis"; counts[k] = (counts[k] || 0) + 1; }
+  const chips = Object.keys(counts).map(k =>
+    `<button class="chip rchip ${remarkFilter===k?'on':''}" data-rk="${esc(k)}">${esc(k)} ${counts[k]}</button>`).join("");
+  const vis = remarkFilter === "All" ? rs : rs.filter(r => (r.kind || "Analysis") === remarkFilter);
+  const rows = vis.map(r => {
+    const dl = r.debug_loc || {};
+    const locKey = (dl.file && dl.line) ? `${canonPath(dl.file)}:${dl.line}` : "";
+    const locShort = (dl.file && dl.line) ? `${dl.file.split("/").pop()}:${dl.line}` : "-";
+    const argPairs = (r.args || [])
+      .map(a => Object.entries(a).map(([k,v]) => `${k}: ${v}`).join(", "))
+      .filter(s => s && !s.startsWith("RemarkId:") && !s.startsWith("Remark:"));
+    const detail = [].concat(r.reasons || [], argPairs).join(" \u00b7 ");
+    const kind = r.kind || "Analysis";
+    return `<tr>
+      <td class="l"><span class="rkind rkind-${esc(kind)}">${esc(kind)}</span></td>
+      <td class="l">${esc(r.pass || "")}</td>
+      <td class="l">${esc(r.name || "")}</td>
+      <td class="l">${esc(r.remark || "")}</td>
+      <td class="l" style="white-space:normal;max-width:48ch">${esc(detail)}</td>
+      <td class="l">${locKey ? `<span class="slink" data-loc="${esc(locKey)}">${esc(locShort)}</span>` : "-"}</td>
+    </tr>`;
+  }).join("");
+  return `<div class="section-title">TileIR Optimization Remarks (<code>tileiras --remarks=all</code>)</div>
+    <div class="filter-bar" style="margin:0 16px;border:1px solid var(--border);border-radius:5px">${chips}</div>
+    <table class="res"><thead><tr>
+      <th class="l">Kind</th><th class="l">Pass</th><th class="l">Name</th>
+      <th class="l">Remark</th><th class="l">Details / Reasons</th><th class="l">Source</th>
+    </tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+function bindRemarksUI(el){
+  el.querySelectorAll(".rchip").forEach(b => b.onclick = () => {
+    remarkFilter = b.dataset.rk; renderResources();
+  });
+  el.querySelectorAll(".slink[data-loc]").forEach(s => s.onclick = () => jumpToCorrelate(s.dataset.loc));
+}
+
+// ------------------------------------------------------------ SASS Control tab
+// Deterministic NVIDIA SASS view built exclusively from vendor tools:
+//   - Triton MIT parseCtrl control bits (stall, yield, wrtdb, readb, watdb)
+//   - nvdisasm -c -gi -gp -hex inline stacks & encodings
+//   - nvdisasm -c -plr -lrm=narrow live registers
+//   - nvdisasm -c -bbcfg -poff basic-block CFG & enclosing-BB region scoping
+let sassData = null, sassPending = null;
+let sassView = "table";   // "table" | "cfg"
+let sassFnIdx = -1;
+let sassRegionIdx = -1;   // -1 = All
+let sassRegionMode = "bb"; // "bb" (enclosing BBs) | "attr" (attributed lines only)
+let sassBBSel = "";
+let sassClsSel = "";
+let sassBarSel = -1;
+let sassMinStall = 0;
+let sassHLBar = -1, sassHLBB = "";
+
+function loadSass(){
+  if (sassData) return Promise.resolve(sassData);
+  if (M.sass){ sassData = M.sass; return Promise.resolve(sassData); }
+  if (!M.sass_url) return Promise.resolve(null);
+  if (!sassPending){
+    if (!Store) Store = createHttpStore(document.baseURI);
+    sassPending = Store.readJson(M.sass_url).then(d => (sassData = d), () => null);
+  }
+  return sassPending;
+}
+
+function pickDefaultSassFn(s){
+  const fns = (s && s.functions) || [];
+  if (!fns.length) return null;
+  if (sassFnIdx >= 0 && sassFnIdx < fns.length) return fns[sassFnIdx];
+  const byName = fns.findIndex(f => f.name === M.kernel && (f.instrs||[]).length);
+  if (byName >= 0) return fns[sassFnIdx = byName];
+  const nonInt = fns.findIndex(f => !f.name.startsWith("$__internal") && (f.instrs||[]).length);
+  if (nonInt >= 0) return fns[sassFnIdx = nonInt];
+  const firstNonEmpty = fns.findIndex(f => (f.instrs||[]).length);
+  sassFnIdx = firstNonEmpty >= 0 ? firstNonEmpty : 0;
+  return fns[sassFnIdx];
+}
+
+function sassClsGroup(cls){
+  if (!cls) return "OTHER";
+  if (cls.startsWith("TC")) return "TC";
+  return cls;
+}
+
+function renderSass(){
+  const el = $("sass");
+  if (!el) return;
+  if (!M.sass && !M.sass_url){
+    el.innerHTML = '<div class="empty">no NVIDIA SASS data in this run</div>'; return;
+  }
+  if (!sassData && M.sass) sassData = M.sass;
+  if (!sassData){
+    el.innerHTML = '<div class="empty">loading sass.json…</div>';
+    loadSass().then(d => {
+      if (!d){ el.innerHTML = '<div class="empty">could not load sass.json</div>'; return; }
+      renderSass();
+    });
+    return;
+  }
+  if (!sassData.available || !(sassData.functions||[]).length){
+    el.innerHTML = `<div class="empty">SASS unavailable — ${esc(sassData.reason||"no functions")}</div>`; return;
+  }
+  const fns = sassData.functions;
+  const fn = pickDefaultSassFn(sassData);
+  const sum = fn.summary || {};
+  const bbcfgFn = ((sassData.bbcfg || {}).functions || {})[fn.name] || {blocks: [], edges: [], dot: ""};
+  const blocks = bbcfgFn.blocks || [];
+  const pcToBB = new Map();
+  for (const b of blocks) for (const pc of (b.pcs || [])) pcToBB.set(pc, b.id);
+
+  const regions = (sassData.regions || []).filter(r => r.function === fn.name);
+  const activeReg = (sassRegionIdx >= 0 && sassRegionIdx < regions.length) ? regions[sassRegionIdx] : null;
+  const attrSet = activeReg ? new Set(activeReg.attributed_pcs || []) : null;
+  const encBBIds = activeReg ? new Set((activeReg.enclosing_bbs || []).map(b => b.id)) : null;
+
+  let covBadge = "";
+  if (activeReg){
+    const eb = activeReg.enclosing_bbs || [];
+    const tot = eb.reduce((a, b) => a + (b.total || 0), 0);
+    const atr = eb.reduce((a, b) => a + (b.attributed || 0), 0);
+    const l0 = eb.reduce((a, b) => a + (b.line0 || 0), 0);
+    const oth = eb.reduce((a, b) => a + (b.other || 0), 0);
+    covBadge = `<span class="cov-badge" title="Instructions in enclosing nvdisasm basic blocks">` +
+      `${atr} attr / ${tot} total (${l0} line-0, ${oth} other) across ${eb.length} BBs</span>`;
+  }
+
+  const clsCounts = sum.class_counts || {};
+  const topCls = Object.entries(clsCounts).sort((a,b) => b[1] - a[1]).slice(0, 6)
+    .map(([k,v]) => `${k}:${v}`).join(" ");
+  const peaks = fn.peaks || {};
+  const peakStr = Object.entries(peaks).map(([k,v]) => `${k}:${v}`).join(" ");
+
+  const summaryBar = `<div class="sched-banner">
+    <span class="kv"><span class="k">target</span> <span class="v">${esc(sassData.target||"?")}</span></span>
+    <span class="kv"><span class="k">instrs</span> <span class="v">${sum.n_instrs ?? (fn.instrs||[]).length}</span></span>
+    <span class="kv"><span class="k">total stall</span> <span class="v">${sum.total_stall ?? "-"}</span></span>
+    <span class="kv"><span class="k">avg stall</span> <span class="v">${sum.avg_stall ?? "-"}</span></span>
+    <span class="kv"><span class="k">yield</span> <span class="v">${sum.yield_pct ?? 0}%</span></span>
+    ${peakStr ? `<span class="kv"><span class="k">peak live</span> <span class="v">${esc(peakStr)}</span></span>` : ""}
+    ${topCls ? `<span class="kv muted">${esc(topCls)}</span>` : ""}
+  </div>`;
+
+  const fnOpts = fns.map((f, i) =>
+    `<option value="${i}"${i===sassFnIdx?" selected":""} title="${esc(f.name)}">${esc(f.name.slice(0, 56))} (${(f.instrs||[]).length})</option>`).join("");
+  const regOpts = `<option value="-1">All regions</option>` + regions.map((r, i) =>
+    `<option value="${i}"${i===sassRegionIdx?" selected":""}>${esc(r.name)} (L${r.start_line}\u2013${r.end_line})</option>`).join("");
+  const bbOpts = `<option value="">All BBs (${blocks.length})</option>` + blocks.map(b =>
+    `<option value="${esc(b.id)}"${b.id===sassBBSel?" selected":""}>${esc(b.id.slice(0, 28))} (${(b.pcs||[]).length})</option>`).join("");
+  const allCls = ["", ...Object.keys(clsCounts).sort()];
+  const clsOpts = allCls.map(c => `<option value="${esc(c)}"${c===sassClsSel?" selected":""}>${c || "All classes"}</option>`).join("");
+  const barOpts = `<option value="-1">All barriers</option>` + [0,1,2,3,4,5].map(b =>
+    `<option value="${b}"${b===sassBarSel?" selected":""}>B${b}</option>`).join("");
+  const stallOpts = [0, 4, 8, 12].map(v => `<option value="${v}"${v===sassMinStall?" selected":""}>stall \u2265 ${v}</option>`).join("");
+
+  const controls = `<div class="sass-bar">
+    <button id="sassVT" class="${sassView==='table'?'on':''}">Instructions &amp; Control Bits</button>
+    <button id="sassVC" class="${sassView==='cfg'?'on':''}">nvdisasm BB CFG</button>
+    ${fns.length > 1 ? `<label>fn</label><select id="sassFnSel">${fnOpts}</select>` : ""}
+    ${regions.length ? `<label>region</label><select id="sassRegSel">${regOpts}</select>` : ""}
+    ${activeReg ? `<button id="sassRM_bb" class="${sassRegionMode==='bb'?'on':''}">Enclosing BB(s)</button>` +
+                  `<button id="sassRM_attr" class="${sassRegionMode==='attr'?'on':''}">Attributed only</button>${covBadge}` : ""}
+    ${blocks.length ? `<label>BB</label><select id="sassBBSel">${bbOpts}</select>` : ""}
+    <select id="sassClsSel">${clsOpts}</select>
+    <select id="sassBarSel">${barOpts}</select>
+    <select id="sassStallSel">${stallOpts}</select>
+    ${sassHLBar >= 0 ? `<span class="cov-badge" style="background:rgba(137,180,250,.2)">B${sassHLBar} in ${esc(sassHLBB||"fn")} ` +
+      `<span style="color:var(--green)">Wr</span>/<span style="color:var(--blue)">Rd</span>/<span style="color:var(--yellow)">Wait</span> ` +
+      `<button id="sassClearHL" style="padding:0 5px;margin-left:4px">\u2715</button></span>` : ""}
+    ${sassView === "cfg" ? `<span style="margin-left:auto;display:flex;gap:6px">` +
+      `<button id="sassCopyDot">copy .dot</button><button id="sassSaveSvg">save SVG</button></span>` : ""}
+  </div>`;
+
+  let body = "";
+  if (sassView === "cfg"){
+    body = sassCfgView(bbcfgFn, encBBIds, sassBBSel);
+  } else {
+    let rows = fn.instrs || [];
+    if (activeReg){
+      if (sassRegionMode === "attr") rows = rows.filter(ins => attrSet.has(ins.pc));
+      else if (encBBIds && encBBIds.size) rows = rows.filter(ins => encBBIds.has(pcToBB.get(ins.pc)));
+    }
+    if (sassBBSel) rows = rows.filter(ins => pcToBB.get(ins.pc) === sassBBSel);
+    if (sassClsSel) rows = rows.filter(ins => ins.cls === sassClsSel);
+    if (sassBarSel >= 0) rows = rows.filter(ins => {
+      const c = ins.ctrl || {};
+      return c.wrtdb === sassBarSel || c.readb === sassBarSel || (c.wait_barriers||[]).includes(sassBarSel);
+    });
+    if (sassMinStall > 0) rows = rows.filter(ins => ((ins.ctrl||{}).stall || 0) >= sassMinStall);
+    const totalShown = rows.length;
+    const clipped = rows.length > MAX_RENDER_LINES;
+    if (clipped) rows = rows.slice(0, MAX_RENDER_LINES);
+
+    const bchip = (b, role, bbId) => {
+      if (b === null || b === undefined) return "";
+      const on = sassHLBar === b && sassHLBB === bbId;
+      return `<span class="bchip ${role}${on?' on':''}" data-b="${b}" data-bb="${esc(bbId)}" title="Highlight B${b} in ${esc(bbId)}">B${b}</span>`;
+    };
+    const trs = rows.map(ins => {
+      const c = ins.ctrl || {};
+      const bbId = pcToBB.get(ins.pc) || "";
+      const stall = c.stall || 0;
+      const sAlpha = Math.min(0.65, stall / 15 * 0.65);
+      const sBg = stall > 0 ? `background:rgba(250,179,135,${sAlpha.toFixed(2)})` : "";
+      const inAttr = activeReg ? attrSet.has(ins.pc) : null;
+      let trCls = activeReg && sassRegionMode === "bb" ? (inAttr ? "attr" : "ctx") : "";
+      if (sassHLBar >= 0 && bbId === sassHLBB){
+        if (c.wrtdb === sassHLBar) trCls += " b-wr";
+        else if ((c.wait_barriers||[]).includes(sassHLBar)) trCls += " b-wait";
+        else if (c.readb === sassHLBar) trCls += " b-rd";
+      }
+      const waits = (c.wait_barriers || []).map(b => bchip(b, "wt", bbId)).join("");
+      const live = ins.live || {};
+      const liveStr = (live.GPR != null || live.UGPR != null) ? `${live.GPR??'-'}/${live.UGPR??'-'}` : "";
+      const srcKey = (ins.src_file && ins.src_line) ? `${canonPath(ins.src_file)}:${ins.src_line}` : "";
+      const srcLbl = (ins.src_file && ins.src_line) ? `${ins.src_file.split("/").pop()}:${ins.src_line}` : "";
+      const cg = sassClsGroup(ins.cls);
+      return `<tr class="${trCls.trim()}">
+        <td class="bb" data-bb="${esc(bbId)}" title="Filter to ${esc(bbId)}">${esc(bbId.slice(0,12))}</td>
+        <td class="pc" title="lo=${esc(ins.lo64||'')} hi=${esc(ins.hi64||'')}">0x${esc(ins.pc_hex)}</td>
+        <td class="ins" title="${esc(ins.text)}"><span class="scls scls-${esc(cg)}">${esc(ins.cls||"")}</span>${esc(ins.text)}</td>
+        <td class="ctrl">${esc(c.ctrl_str||"")}</td>
+        <td class="r" style="${sBg}">${stall}</td>
+        <td class="r">${c.yield_flag ? "\u25cf" : ""}</td>
+        <td>${bchip(c.wrtdb, "wr", bbId)}</td>
+        <td>${bchip(c.readb, "rd", bbId)}</td>
+        <td>${waits}</td>
+        <td class="r muted">${esc(liveStr)}</td>
+        <td class="src" ${srcKey ? `data-loc="${esc(srcKey)}"` : ""}>${esc(srcLbl)}</td>
+      </tr>`;
+    }).join("");
+    const clipNote = clipped ? `<div class="warnbar">showing first ${MAX_RENDER_LINES} of ${totalShown} instructions</div>` : "";
+    body = clipNote + `<div class="sass-wrap"><table class="sass"><thead><tr>
+      <th>BB</th><th>PC</th><th>Instruction</th><th>Ctrl</th>
+      <th class="r">Stall</th><th class="r" title="Yield flag">Y</th>
+      <th>WrB</th><th>RdB</th><th>WaitB</th>
+      <th class="r" title="Live GPR / UGPR">Live</th><th>Source</th>
+    </tr></thead><tbody>${trs || '<tr><td colspan="11" class="empty">no instructions match filters</td></tr>'}</tbody></table></div>`;
+  }
+
+  el.innerHTML = summaryBar + controls + body;
+  const on = (id, fn) => { const n = $(id); if (n) n.onclick = fn; };
+  const ch = (id, fn) => { const n = $(id); if (n) n.onchange = fn; };
+  on("sassVT", () => { sassView = "table"; renderSass(); });
+  on("sassVC", () => { sassView = "cfg"; renderSass(); });
+  on("sassRM_bb", () => { sassRegionMode = "bb"; renderSass(); });
+  on("sassRM_attr", () => { sassRegionMode = "attr"; renderSass(); });
+  on("sassClearHL", () => { sassHLBar = -1; sassHLBB = ""; renderSass(); });
+  ch("sassFnSel", e => { sassFnIdx = +e.target.value; sassRegionIdx = -1; sassBBSel = ""; sassHLBar = -1; renderSass(); });
+  ch("sassRegSel", e => { sassRegionIdx = +e.target.value; sassBBSel = ""; renderSass(); });
+  ch("sassBBSel", e => { sassBBSel = e.target.value; renderSass(); });
+  ch("sassClsSel", e => { sassClsSel = e.target.value; renderSass(); });
+  ch("sassBarSel", e => { sassBarSel = +e.target.value; renderSass(); });
+  ch("sassStallSel", e => { sassMinStall = +e.target.value; renderSass(); });
+  on("sassCopyDot", () => {
+    const dot = bbcfgFn.dot || "";
+    const done = () => { const b = $("sassCopyDot"); if (b){ b.textContent = "copied \u2713"; setTimeout(() => b.textContent = "copy .dot", 1200); } };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(dot).then(done);
+  });
+  on("sassSaveSvg", () => {
+    const svgEl = el.querySelector("#sassCfgSvg svg");
+    if (!svgEl) return;
+    const xml = new XMLSerializer().serializeToString(svgEl);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([xml], {type: "image/svg+xml"}));
+    a.download = `bbcfg_${fn.name.slice(0,32)}.svg`;
+    document.body.appendChild(a); a.click(); a.remove();
+  });
+  el.querySelectorAll(".bchip").forEach(chEl => chEl.onclick = e => {
+    e.stopPropagation();
+    const b = +chEl.dataset.b, bb = chEl.dataset.bb;
+    if (sassHLBar === b && sassHLBB === bb){ sassHLBar = -1; sassHLBB = ""; }
+    else { sassHLBar = b; sassHLBB = bb; }
+    renderSass();
+  });
+  el.querySelectorAll("td.bb[data-bb]").forEach(td => td.onclick = () => {
+    const bb = td.dataset.bb;
+    sassBBSel = (sassBBSel === bb) ? "" : bb;
+    renderSass();
+  });
+  el.querySelectorAll("td.src[data-loc]").forEach(td => td.onclick = () => jumpToCorrelate(td.dataset.loc));
+  el.querySelectorAll("g.cfgnode[data-bb]").forEach(g => g.onclick = () => {
+    sassBBSel = g.dataset.bb; sassView = "table"; renderSass();
+  });
+}
+
+function sassCfgView(bbcfgFn, encBBIds, selBB){
+  const blocks = bbcfgFn.blocks || [], edges = bbcfgFn.edges || [];
+  if (!blocks.length) return '<div class="empty">no nvdisasm -bbcfg graph available for this function</div>';
+  const ids = new Set(blocks.map(b => b.id));
+  const succ = new Map();
+  for (const e of edges){
+    if (e.is_backedge || !ids.has(e.src) || !ids.has(e.dst)) continue;
+    if (!succ.has(e.src)) succ.set(e.src, []);
+    succ.get(e.src).push(e.dst);
+  }
+  const layer = new Map();
+  const entry = blocks[0].id;
+  const q = [entry]; layer.set(entry, 0);
+  while (q.length){
+    const u = q.shift(), lu = layer.get(u);
+    for (const v of (succ.get(u) || [])){
+      if (!layer.has(v) || (layer.get(v) < lu + 1 && lu + 1 < blocks.length)){
+        layer.set(v, lu + 1); q.push(v);
+      }
+    }
+  }
+  let maxL = Math.max(0, ...layer.values());
+  for (const b of blocks) if (!layer.has(b.id)) layer.set(b.id, ++maxL > blocks.length ? 0 : maxL);
+  const byL = new Map();
+  for (const b of blocks){ const l = layer.get(b.id); if (!byL.has(l)) byL.set(l, []); byL.get(l).push(b); }
+  const ls = [...byL.keys()].sort((a,b) => a - b);
+  const bw = 178, bh = 46, gx = 26, gy = 34, pad = 28;
+  const maxCols = Math.max(...ls.map(l => byL.get(l).length));
+  const W = Math.max(480, pad * 2 + maxCols * (bw + gx));
+  const H = pad * 2 + ls.length * (bh + gy);
+  const pos = new Map();
+  ls.forEach((l, li) => {
+    const row = byL.get(l);
+    const rw = row.length * bw + (row.length - 1) * gx;
+    const x0 = (W - rw) / 2;
+    row.forEach((b, ci) => pos.set(b.id, [x0 + ci * (bw + gx), pad + li * (bh + gy)]));
+  });
+  let svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="monospace" font-size="10">` +
+    `<rect width="100%" height="100%" fill="#1e1e2e"/>` +
+    `<defs><marker id="cfgArr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">` +
+    `<path d="M0,0 L10,5 L0,10 z" fill="#6c7086"/></marker>` +
+    `<marker id="cfgBack" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">` +
+    `<path d="M0,0 L10,5 L0,10 z" fill="#fab387"/></marker></defs>`;
+  for (const e of edges){
+    const a = pos.get(e.src), b = pos.get(e.dst);
+    if (!a || !b) continue;
+    const x1 = a[0] + bw / 2, y1 = a[1] + bh, x2 = b[0] + bw / 2, y2 = b[1];
+    if (e.is_backedge){
+      const rx = Math.max(a[0] + bw, b[0] + bw) + 32;
+      svg += `<path d="M${a[0]+bw},${a[1]+bh/2} C${rx},${a[1]+bh/2} ${rx},${b[1]+bh/2} ${b[0]+bw},${b[1]+bh/2}" ` +
+             `fill="none" stroke="#fab387" stroke-width="1.3" stroke-dasharray="5 3" marker-end="url(#cfgBack)"/>`;
+    } else {
+      svg += `<path d="M${x1},${y1} C${x1},${y1+gy/2} ${x2},${y2-gy/2} ${x2},${y2}" ` +
+             `fill="none" stroke="#6c7086" stroke-width="1.1" marker-end="url(#cfgArr)"/>`;
+    }
+  }
+  for (const b of blocks){
+    const [x, y] = pos.get(b.id);
+    const inReg = encBBIds && encBBIds.has(b.id);
+    const isSel = selBB && b.id === selBB;
+    const stroke = isSel ? "#f9e2af" : (inReg ? "#89b4fa" : "#45475a");
+    const fill = inReg ? "#313244" : "#181825";
+    const lbl = b.id.length > 22 ? b.id.slice(0, 20) + "\u2026" : b.id;
+    const range = `0x${(b.pc_start||0).toString(16)}\u20130x${(b.pc_end||0).toString(16)}`;
+    svg += `<g class="cfgnode" data-bb="${esc(b.id)}" style="cursor:pointer">` +
+      `<rect x="${x}" y="${y}" width="${bw}" height="${bh}" rx="6" fill="${fill}" stroke="${stroke}" stroke-width="${isSel?2.2:1.2}"/>` +
+      `<text x="${x+bw/2}" y="${y+19}" text-anchor="middle" fill="#cdd6f4" font-weight="bold">${esc(lbl)}</text>` +
+      `<text x="${x+bw/2}" y="${y+35}" text-anchor="middle" fill="#a6adc8" font-size="9">${range} (${(b.pcs||[]).length}i)</text>` +
+      `<title>${esc(b.id)}\n${range}\n${(b.pcs||[]).length} instructions (click to filter table)</title></g>`;
+  }
+  svg += `</svg>`;
+  return `<div class="cfg-svg" id="sassCfgSvg">${svg}</div>`;
 }
 
 // ------------------------------------------------------------- scheduler tab
@@ -2118,8 +2866,12 @@ document.addEventListener("keydown", e => {
 
 // ============================================================ resize handles
 // Drag-to-resize: sidebar ↔ main, and between the three correlate panes.
+let _resizeInit = false;
 function initSidebarResize(){
+  if (_resizeInit) return;
   const sidebar = document.querySelector(".sidebar");
+  if (!sidebar) return;
+  _resizeInit = true;
   const handle = document.createElement("div");
   handle.className = "resize-h";
   handle.title = "drag to resize sidebar";
@@ -2185,7 +2937,44 @@ function initTriResize(){
   applyCols();
 }
 
-function init(){
+function bootViewer(model, store){
+  M = model;
+  Store = store || createHttpStore(document.baseURI);
+  // reset caches & UI state so web.py can hot-swap runs cleanly
+  sel = 0; hideUnchanged = false; split = true; query = ""; showSrc = false;
+  activeLoc = null; srcCur = null; stageVariant = "";
+  corrCur = null; corrFile = null; corrData = null; corrPending = null;
+  corrVariant = ""; corrDirect = {ext: "", lines: new Set()};
+  for (const k of Object.keys(corrStageLines)) delete corrStageLines[k];
+  for (const k of Object.keys(corrRangeCache)) delete corrRangeCache[k];
+  bodyCache.clear(); stageCache.clear(); srcLines.clear(); locFiles = new Set();
+  sassData = null; sassPending = null; sassView = "table";
+  sassFnIdx = -1; sassRegionIdx = -1; sassRegionMode = "bb";
+  sassBBSel = ""; sassClsSel = ""; sassBarSel = -1; sassMinStall = 0;
+  sassHLBar = -1; sassHLBB = ""; remarkFilter = "All";
+  mcaVariant = ""; mcaRegionSel = ""; schedK = 0; schedR = 0; schedSel = null;
+
+  srcFiles = (M.sources && M.sources.files) || [];
+  asmCounts = (M.sources && M.sources.asm_counts) || {};
+  srcByPath = new Map(srcFiles.map(f => [f.path, f]));
+  activeLevels = new Set(M.levels || []);
+  const defPh = (M.default_phases || []).filter(p => (M.phases || []).includes(p));
+  activePhases = new Set(defPh.length ? defPh : (M.phases || []));
+
+  const sub = $("runSub");
+  if (sub) sub.innerHTML = `${esc(M.backend)} &middot; ${esc(M.kernel)} &middot; <span id="passCount"></span>`;
+  const ptab = document.querySelector('#mainTabs .tab[data-p="passes"]');
+  if (ptab) ptab.textContent = `Passes (${(M.passes||[]).length})`;
+
+  const isNv = isNvidiaRun();
+  const toggleTab = (name, show) => {
+    const t = document.querySelector(`#mainTabs .tab[data-p="${name}"]`);
+    if (t) t.classList.toggle("hidden", !show);
+  };
+  toggleTab("sass", isNv);
+  toggleTab("mca", !isNv || Boolean(M.mca));
+  toggleTab("scheduler", !isNv || Boolean(M.scheduler));
+
   const count = ph => M.passes.filter(p => p.pipeline === ph).length;
   $("chips").innerHTML =
     M.levels.map(l =>
@@ -2214,11 +3003,12 @@ function init(){
   if ($("srcBtn"))
     $("srcBtn").onclick = e => { showSrc = !showSrc; e.target.classList.toggle("on"); renderDiff(); };
   $("splitBtn").onclick = e => { split = !split; e.target.classList.toggle("on"); renderDiff(); };
+  $("search").value = "";
   $("search").oninput = e => { query = e.target.value.toLowerCase(); renderList(); };
   document.querySelectorAll("#mainTabs .tab").forEach(t => t.onclick = () => selectTab(t.dataset.p));
 
   document.onkeydown = e => {
-    if (e.target.tagName === "INPUT") return;
+    if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
     const vis = visiblePasses();
     const at = vis.findIndex(p => p.order === sel);
     if (e.key === "j" || e.key === "ArrowDown"){ if (at < vis.length-1) sel = vis[at+1].order; }
@@ -2235,44 +3025,60 @@ function init(){
   const vis0 = visiblePasses();
   if (vis0.length) sel = vis0[0].order;
   else if (M.passes.length) sel = M.passes[0].order;
+
+  const params = new URLSearchParams(window.location.search);
+  const qPass = params.get("pass");
+  if (qPass && M.passes.some(p => p.order === +qPass)) sel = +qPass;
+  if (params.get("sidebar") === "0"){
+    const sb = document.querySelector(".sidebar");
+    if (sb) sb.classList.add("collapsed");
+  }
+
   renderBanner(); renderList(); renderDiff(); renderStages(); renderSource();
-  renderCorrelate(); initTriResize(); renderMca(); renderScheduler(); renderResources();
+  renderCorrelate(); initTriResize(); renderSass(); renderMca(); renderScheduler(); renderResources();
   renderText("passtable", M.passes_txt);
   renderText("log", M.compile_log);
-  selectTab(M.passes.length ? "passes" : (M.stages.length ? "stages" : "resources"));
+
+  const qTab = params.get("tab");
+  const validTab = qTab && document.querySelector(`#mainTabs .tab[data-p="${qTab}"]:not(.hidden)`);
+  selectTab(validTab ? qTab : (M.passes.length ? "passes" : (M.stages.length ? "stages" : "resources")));
 }
-init();
+window.bootViewer = bootViewer;
+window.createHttpStore = createHttpStore;
+if (window.__CB__) bootViewer(window.__CB__, window.__CB_STORE__);
 """
 
 
-def render_html(model: dict[str, Any]) -> str:
-    """Render the complete, self-contained viewer document."""
-    title = f"Claudebolt · {model['backend']} · {model['kernel']}"
-    tabs = [
-        ("passes", f"Passes ({len(model['passes'])})"),
-        ("stages", "Stages"),
-        ("source", "Source"),
-        ("correlate", "Correlate"),
-        ("mca", "MCA"),
-        ("scheduler", "Scheduler"),
-        ("resources", "Resources"),
-        ("passtable", "Pass table"),
-        ("log", "Compile log"),
-    ]
+def render_app_body(
+    backend: str,
+    kernel: str,
+    *,
+    tabs: list[tuple[str, str]] | None = None,
+    sidebar_extra: str = "",
+) -> str:
+    """Shared DOM skeleton used by both standalone ``viewer.html`` and ``web.py``."""
+    if tabs is None:
+        tabs = [
+            ("passes", "Passes"),
+            ("stages", "Stages"),
+            ("source", "Source"),
+            ("correlate", "Correlate"),
+            ("sass", "SASS Control"),
+            ("mca", "MCA"),
+            ("scheduler", "Scheduler"),
+            ("resources", "Resources"),
+            ("passtable", "Pass table"),
+            ("log", "Compile log"),
+        ]
     tab_html = "".join(f'<div class="tab" data-p="{k}">{html.escape(v)}</div>' for k, v in tabs)
-    return f"""<!DOCTYPE html>
-<html lang="en"><head><meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>{html.escape(title)}</title>
-<style>{_CSS}</style>
-</head><body>
-<div class="app">
+    return f"""<div class="app">
   <div class="sidebar">
     <div class="sidebar-header">
       <h1>Claudebolt</h1>
-      <div class="sub">{html.escape(model['backend'])} &middot;
-        {html.escape(model['kernel'])} &middot;
+      <div class="sub" id="runSub">{html.escape(backend)} &middot;
+        {html.escape(kernel)} &middot;
         <span id="passCount"></span></div>
+      {sidebar_extra}
     </div>
     <div class="filter-bar" id="chips"></div>
     <div class="search-wrap"><input id="search" placeholder="filter passes  (/)"></div>
@@ -2292,13 +3098,39 @@ def render_html(model: dict[str, Any]) -> str:
     <div class="panel" id="stages"></div>
     <div class="panel" id="source"></div>
     <div class="panel" id="correlate"></div>
+    <div class="panel" id="sass"></div>
     <div class="panel" id="mca"></div>
     <div class="panel" id="scheduler"></div>
     <div class="panel" id="resources"></div>
     <div class="panel" id="passtable"></div>
     <div class="panel" id="log"></div>
   </div>
-</div>
+</div>"""
+
+
+def render_html(model: dict[str, Any]) -> str:
+    """Render the complete, self-contained viewer document."""
+    title = f"Claudebolt · {model['backend']} · {model['kernel']}"
+    tabs = [
+        ("passes", f"Passes ({len(model['passes'])})"),
+        ("stages", "Stages"),
+        ("source", "Source"),
+        ("correlate", "Correlate"),
+        ("sass", "SASS Control"),
+        ("mca", "MCA"),
+        ("scheduler", "Scheduler"),
+        ("resources", "Resources"),
+        ("passtable", "Pass table"),
+        ("log", "Compile log"),
+    ]
+    body = render_app_body(model["backend"], model["kernel"], tabs=tabs)
+    return f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{html.escape(title)}</title>
+<style>{_CSS}</style>
+</head><body>
+{body}
 <script>window.__CB__ = {_json_for_script(model)};</script>
 <script>{_JS}</script>
 </body></html>
@@ -2337,8 +3169,9 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-__all__ = ["build_model", "generate", "main", "read_pass_files", "read_stages", "render_html",
-           "STAGE_LABELS", "STAGE_ORDER"]
+__all__ = ["build_model", "generate", "main", "read_pass_files", "read_stages",
+           "render_app_body", "render_html", "STAGE_LABELS", "STAGE_ORDER",
+           "LEVEL_LABELS", "SASS_INLINE_BYTES", "_CSS", "_JS"]
 
 
 if __name__ == "__main__":  # pragma: no cover

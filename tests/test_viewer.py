@@ -253,9 +253,10 @@ def test_pass_bodies_are_interned(hip_run):
     assert {p["ci"] for p in model["passes"]} == {0}
     # and the HTML stays proportionally small: the bulk of the size is the fixed
     # CSS/JS template (which grows as tabs are added), not the 20 interned bodies
-    # bound = the fixed JS/CSS payload (~105 KB with the Scheduler tab) + one
-    # small body; 20 duplicated bodies would add well over the slack
-    assert (run.run_dir / "viewer.html").stat().st_size < 130_000
+    # bound = the fixed JS/CSS payload (~135 KB with SASS Control, BB CFG,
+    # Liveness SVG, Remarks & ArtifactStore) + one small body; 20 duplicated
+    # bodies would add well over the slack
+    assert (run.run_dir / "viewer.html").stat().st_size < 210_000
 
 
 def test_large_runs_switch_to_lazy_loading(hip_run):
@@ -414,3 +415,99 @@ def test_mlir_dump_renders(triton_run):
     model = viewer.build_model(triton_run.run_dir)
     assert len(model["passes"]) == SMALL_MLIR_DUMP.count("IR Dump Before")
     assert viewer.render_html(model).count("<!DOCTYPE html>") == 1
+
+
+# --------------------------------------------------------------------------
+# NVIDIA viewer support (SASS Control, BB CFG, Liveness, Remarks)
+# --------------------------------------------------------------------------
+
+
+def test_nvidia_level_labels_present():
+    for key in ("cutile", "cute", "cute_nvgpu", "nvvm", "nv_tileaa", "nv_tileas"):
+        assert key in viewer.LEVEL_LABELS
+
+
+def test_nvidia_model_inlines_small_sass_and_remarks(tmp_path):
+    run_dir = tmp_path / "nv_run"
+    run_dir.mkdir()
+    (run_dir / "run.json").write_text(json.dumps({
+        "backend": "cutile",
+        "kernel_name": "k_gemm",
+        "ir_levels": ["cutile", "tileir"],
+        "meta": {"tileiras_debug_available": False},
+    }))
+    sass_payload = {
+        "available": True,
+        "target": "sm_100a",
+        "functions": [{
+            "name": "k_gemm",
+            "line_start": 1,
+            "instrs": [{
+                "pc": 0, "pc_hex": "0000", "line_no": 1, "predicate": "",
+                "opcode": "EXIT", "operands": "", "text": "EXIT;",
+                "lo64": "0x0000000000000000", "hi64": "0x000fe20000000800",
+                "ctrl": {"stall": 1, "yield_flag": False, "wrtdb": None,
+                         "readb": None, "watdb": 0, "wait_barriers": [],
+                         "ctrl_str": "--:-:-:-:1"},
+                "cls": "CTRL", "src_file": "", "src_line": None,
+                "inlined_chain": [], "ptx_line": None,
+                "live": {"GPR": 4, "UGPR": 1},
+            }],
+            "live_columns": ["GPR", "UGPR"],
+            "peaks": {"GPR": 4, "UGPR": 1},
+            "summary": {"n_instrs": 1, "total_stall": 1, "avg_stall": 1.0,
+                        "yield_count": 0, "yield_pct": 0.0,
+                        "class_counts": {"CTRL": 1}},
+        }],
+        "bbcfg": {"functions": {"k_gemm": {"dot": "digraph {}", "blocks": [], "edges": []}}},
+        "regions": [],
+    }
+    remarks_payload = [{
+        "kind": "Passed",
+        "pass": "Memory",
+        "name": "RemarkMemoryLoadInstructionSelected",
+        "remark": "Load instruction selected",
+        "reasons": [],
+        "args": [{"Instruction": "TMA Load instruction"}],
+    }]
+    (run_dir / "sass.json").write_text(json.dumps(sass_payload))
+    (run_dir / "remarks.json").write_text(json.dumps(remarks_payload))
+    (run_dir / "resources.json").write_text(json.dumps({
+        "vendor": "nvidia",
+        "arch": "sm_100a",
+        "kernels": [{
+            "name": "k_gemm", "short": "k_gemm", "regs": 32,
+            "shared_bytes": 1024, "stack_bytes": 0, "local_bytes": 0,
+            "const0_bytes": 320, "spill_stores": 0, "spill_loads": 0,
+            "barriers": 1, "peak_live_gpr": 4, "peak_live_ugpr": 1,
+            "occupancy": {"blocks_per_sm": 8, "warps_per_sm": 32,
+                          "occupancy_pct": 50.0, "limited_by": ["regs"]},
+        }],
+        "warnings": [],
+    }))
+
+    model = viewer.build_model(run_dir)
+    assert model["sass"]["target"] == "sm_100a"
+    assert model["sass_url"] == ""
+    assert len(model["remarks"]) == 1
+    assert model["variants"][0]["sym"] == "k_gemm"
+
+    html = viewer.render_html(model)
+    assert html.startswith("<!DOCTYPE html>")
+    assert html.count("</script>") == 2
+    assert "cdn" not in html.lower()
+    assert 'id="sass"' in html
+    assert "SASS Control" in html
+    assert "renderSass" in html
+    assert "renderLivenessChart" in html
+    assert "remarksSectionHTML" in html
+
+
+def test_large_sass_is_fetched_on_demand(tmp_path, monkeypatch):
+    run_dir = tmp_path / "nv_big"
+    run_dir.mkdir()
+    (run_dir / "sass.json").write_text(json.dumps({"available": True, "functions": []}))
+    monkeypatch.setattr(viewer, "SASS_INLINE_BYTES", 0)
+    model = viewer.build_model(run_dir)
+    assert model["sass"] is None
+    assert model["sass_url"] == "sass.json"
