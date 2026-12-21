@@ -59,6 +59,8 @@ def test_build_site_is_self_contained(sample_run: Path, tmp_path: Path):
     web.build_site(out, [(sample_run, "demo-run")])
     index_html = (out / "index.html").read_text()
     assert index_html.startswith("<!DOCTYPE html>")
+    assert "is_web: true" in index_html
+    assert "M.lazy && !M.is_web" in index_html
     assert (out / ".nojekyll").is_file()
     assert "cdn" not in index_html.lower()
     for m in re.finditer(r'(?:src|href)\s*=\s*"([^"]*)"', index_html):

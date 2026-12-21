@@ -464,7 +464,9 @@ class TritonTileIrBackend(TritonBackend):
 
     @staticmethod
     def _python() -> str:
-        explicit = os.environ.get("CLAUDEBOLT_TILEIR_PYTHON")
+        explicit = os.environ.get("CLAUDEBOLT_TRITON_PYTHON") or os.environ.get(
+            "CLAUDEBOLT_TILEIR_PYTHON"
+        )
         if explicit:
             return explicit
         cand = Path("/usr/local/bin/python-triton-tileir")

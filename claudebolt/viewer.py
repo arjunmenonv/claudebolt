@@ -1810,7 +1810,7 @@ const WARN_LABELS = {
 // click away.
 function warningsHTML(){
   let out = "";
-  if (M.lazy)
+  if (M.lazy && !M.is_web)
     out += `<div class="warnbar">${(M.artifact_bytes/1e6).toFixed(0)} MB of IR in this run: ` +
       `pass and stage bodies are loaded on demand, so open this page through ` +
       `<code>python3 -m claudebolt.serve</code> rather than as a local file</div>`;

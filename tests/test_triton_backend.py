@@ -362,10 +362,11 @@ def test_analysis_does_not_import_triton():
 
     probe = (
         "import sys; "
-        "import claudebolt.viewer, claudebolt.collect, claudebolt.backends, "
+        "import claudebolt.viewer, claudebolt.web, claudebolt.collect, claudebolt.backends, "
         "claudebolt.sass, claudebolt.resources, claudebolt.debuginfo, claudebolt.parse_passes; "
         "from claudebolt.backends import backend_names; "
         "assert 'triton' not in sys.modules, sorted(m for m in sys.modules if 'triton' in m); "
+        "assert 'cuda' not in sys.modules, sorted(m for m in sys.modules if 'cuda' in m); "
         "assert 'cuda.tile' not in sys.modules, sorted(m for m in sys.modules if 'cuda' in m); "
         "assert 'cutlass' not in sys.modules, sorted(m for m in sys.modules if 'cutlass' in m); "
         "names = backend_names(); "

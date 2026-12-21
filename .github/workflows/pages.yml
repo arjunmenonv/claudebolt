@@ -2,7 +2,7 @@ name: Deploy Claudebolt Web Viewer to GitHub Pages
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "master"]
     paths:
       - "docs/**"
       - ".github/workflows/pages.yml"

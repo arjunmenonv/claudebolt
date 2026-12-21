@@ -24,12 +24,11 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from claudebolt import resources as resources_mod  # noqa: E402
-from claudebolt import sass as sass_mod  # noqa: E402
 
 _EXTERNAL_ATTR_RE = re.compile(r"""(?:src|href)\s*=\s*["']https?://""", re.I)
 
 
-def audit_run(run_dir: Path, strict: bool = False) -> dict[str, Any]:
+def audit_run(run_dir: Path, strict: bool = False, web: bool = False) -> dict[str, Any]:
     """Run all consistency invariants over `run_dir` and return a structured report."""
     run_dir = Path(run_dir)
     checks: list[dict[str, Any]] = []
@@ -110,25 +109,45 @@ def audit_run(run_dir: Path, strict: bool = False) -> dict[str, Any]:
             jm = sdata.get("json_meta") or {}
             jcounts = jm.get("counts") or {}
             count_issues = []
-            for fn in sdata.get("functions", []):
-                name = fn.get("name", "")
-                n_parsed = len(fn.get("instrs") or [])
-                if name in jcounts:
-                    n_json = int(jcounts[name])
-                    # nvdisasm --emit-json includes trailing NOP padding sometimes
-                    if n_parsed > n_json:
-                        count_issues.append(f"{name}: parsed {n_parsed} > emit-json {n_json}")
-                    else:
-                        non_nop_delta = n_json - n_parsed
-                        if non_nop_delta > 32:
+            fns = sdata.get("functions") or []
+            if not jcounts:
+                count_issues.append("nvdisasm --emit-json counts missing/empty")
+            else:
+                # nvdisasm --emit-json groups $__internal_* sub-functions into the
+                # enclosing entry function's instruction count.
+                matched_keys = 0
+                for jname, n_json_raw in jcounts.items():
+                    n_json = int(n_json_raw)
+                    # Sum the entry function + any following $__internal_* helpers
+                    # belonging to the same section (until the next non-internal fn).
+                    entry_idx = next(
+                        (idx for idx, fn in enumerate(fns) if fn.get("name") == jname),
+                        None,
+                    )
+                    if entry_idx is None:
+                        continue
+                    matched_keys += 1
+                    n_entry = len(fns[entry_idx].get("instrs") or [])
+                    n_group = n_entry
+                    for k in range(entry_idx + 1, len(fns)):
+                        if not (fns[k].get("name") or "").startswith("$__internal"):
+                            break
+                        n_group += len(fns[k].get("instrs") or [])
+                    if n_group > n_json:
+                        count_issues.append(f"{jname}: parsed {n_group} > emit-json {n_json}")
+                    elif n_group < n_json:
+                        # Only allow small alignment padding if emit-json exceeds section total
+                        if n_json - n_group > 32:
                             count_issues.append(
-                                f"{name}: parsed {n_parsed} vs emit-json {n_json} (gap {non_nop_delta})"
+                                f"{jname}: parsed {n_group} vs emit-json {n_json} (gap {n_json - n_group})"
                             )
+                if matched_keys == 0:
+                    count_issues.append("no sass.json function names matched nvdisasm --emit-json counts")
             record(
                 "sass_vs_emit_json",
                 not count_issues,
                 (
-                    f"{len(sdata.get('functions', []))} function(s) verified against nvdisasm --emit-json"
+                    f"{len(fns)} function(s) verified against nvdisasm --emit-json"
                     if not count_issues
                     else "; ".join(count_issues)
                 ),
@@ -185,6 +204,22 @@ def audit_run(run_dir: Path, strict: bool = False) -> dict[str, Any]:
                 if any(not (1 <= int(sl) <= stage_lens["sass"]) for sl in sls):
                     bounds_errors.append(f"ptx_to_sass bad sass line for ptx {pl}")
                     break
+        if "sass_to_ptx" in corr and "ptx" in stage_lens and "sass" in stage_lens:
+            for sl, pl in corr["sass_to_ptx"].items():
+                if not (1 <= int(sl) <= stage_lens["sass"]):
+                    bounds_errors.append(f"sass_to_ptx bad sass line {sl}")
+                    break
+                if not (1 <= int(pl) <= stage_lens["ptx"]):
+                    bounds_errors.append(f"sass_to_ptx bad ptx line {pl}")
+                    break
+        zero_keys = [k for k in (corr.get("keys") or []) if str(k).endswith(":0")]
+        if zero_keys:
+            record(
+                "correlation_zero_lines",
+                False,
+                f"{len(zero_keys)} line-0 key(s) in correlation.keys (sample: {zero_keys[0]})",
+                warn=True,
+            )
         record(
             "correlation_bounds",
             not bounds_errors,
@@ -193,11 +228,27 @@ def audit_run(run_dir: Path, strict: bool = False) -> dict[str, Any]:
             else "; ".join(bounds_errors),
         )
 
-    # 6. viewer.html self-contained & valid JSON
+    # 6. viewer.html self-contained & valid JSON (or index.json for --web bundles)
     viewer_path = run_dir / "viewer.html"
-    if viewer_path.is_file():
+    if web:
+        idx_path = run_dir / "index.json"
+        if idx_path.is_file():
+            idx = json.loads(idx_path.read_text())
+            missing_idx = [f for f in idx.get("files", []) if not (run_dir / f).is_file()]
+            record(
+                "web_index_integrity",
+                not missing_idx,
+                f"{len(idx.get('files', []))} files verified in index.json"
+                if not missing_idx
+                else f"missing {len(missing_idx)} file(s): {missing_idx[:5]}",
+            )
+        else:
+            record("web_index_integrity", False, "missing index.json in web bundle")
+    elif viewer_path.is_file():
         html_text = viewer_path.read_text(errors="replace")
         ext_hits = _EXTERNAL_ATTR_RE.findall(html_text)
+        has_cdn = "cdn" in html_text.lower()
+        script_closes = html_text.count("</script>")
         m_json = re.search(r"window\.__CB__\s*=\s*(\{.*?\});\s*</script>", html_text, re.S)
         json_ok = False
         json_err = "window.__CB__ block not found"
@@ -205,15 +256,19 @@ def audit_run(run_dir: Path, strict: bool = False) -> dict[str, Any]:
             raw_j = m_json.group(1)
             # Undo </script> escaping before parsing
             try:
-                parsed_model = json.loads(raw_j.replace(r"<\/script>", "</script>").replace(r"<\/Script>", "</Script>"))
+                parsed_model = json.loads(
+                    raw_j.replace(r"<\/script>", "</script>").replace(r"<\/Script>", "</Script>")
+                )
                 json_ok = isinstance(parsed_model, dict) and "backend" in parsed_model
                 json_err = f"keys={len(parsed_model)}"
             except json.JSONDecodeError as exc:
                 json_err = str(exc)
+        ok_html = (not ext_hits) and (not has_cdn) and (script_closes == 2) and json_ok
         record(
             "viewer_self_contained",
-            not ext_hits and json_ok,
-            f"external_urls={len(ext_hits)}, model_json={'ok' if json_ok else json_err}",
+            ok_html,
+            f"external_urls={len(ext_hits)}, cdn={has_cdn}, scripts={script_closes}, "
+            f"model_json={'ok' if json_ok else json_err}",
         )
     else:
         record("viewer_self_contained", False, "missing viewer.html", warn=True)
@@ -226,10 +281,11 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Audit consistency of a claudebolt artifact directory")
     ap.add_argument("run_dir", help="path to artifact run directory")
     ap.add_argument("--strict", action="store_true", help="treat warnings as failures")
+    ap.add_argument("--web", action="store_true", help="validate web bundle (index.json) instead of viewer.html")
     ap.add_argument("--json", action="store_true", help="emit JSON report")
     args = ap.parse_args(argv)
 
-    rep = audit_run(Path(args.run_dir), strict=args.strict)
+    rep = audit_run(Path(args.run_dir), strict=args.strict, web=args.web)
     if args.json:
         print(json.dumps(rep, indent=2))
     else:

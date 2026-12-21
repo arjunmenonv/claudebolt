@@ -344,6 +344,7 @@ async function buildModelFromStore(store, fileList, runName){
     passes,
     contents: [],
     lazy,
+    is_web: true,
     artifact_bytes: 0,
     stages,
     variants,
