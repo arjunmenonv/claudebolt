@@ -295,24 +295,21 @@ def select_kernel(
 
 
 def classify_levels(entries: list) -> None:
-    """Label MLIR dump entries as ``cutile`` before ``LowerToTileIR``, then ``tileir``.
-
-    Entries whose ``dialect`` is ``"llvm"`` (such as opt-in debug ``tileiras``
-    host-callback dumps) keep the ``llvm`` / ``mir`` level already assigned by
-    ``parse_passes``.
-    """
+    """Label MLIR dump entries as ``cutile`` before ``LowerToTileIR``, then ``tileir``."""
     level = "cutile"
     for e in entries:
         if getattr(e, "dialect", None) != "mlir":
             continue
         text = f"{e.name} {getattr(e, 'arg', '')}"
-        if _TO_TILEIR_RE.search(text):
+        if getattr(e, "arg", "") == "eliminate-assign-ops" or e.name == "EliminateAssignOps":
+            level = "cutile"
+        elif _TO_TILEIR_RE.search(text):
             level = "tileir"
         e.level = level
 
 
 def extract_cutile_stage(stderr_text: str, kernel_name: str = "") -> str:
-    """Extract the initial CuTile IR block printed by `CUDA_TILE_LOGS=CUTILEIR`."""
+    """Extract the post-transform CuTile IR block printed by `CUDA_TILE_LOGS=CUTILEIR`."""
     if not stderr_text:
         return ""
     matches = list(_CUTILE_LOG_HEADER_RE.finditer(stderr_text))
@@ -522,12 +519,18 @@ class CuTileBackend(Backend):
         }
 
         if kernel.bytecode_path is not None and kernel.bytecode_path.is_file():
+            opt_level = 3
+            if opts.opt_level:
+                m_opt = re.search(r"([0-3])", str(opts.opt_level))
+                if m_opt:
+                    opt_level = int(m_opt.group(1))
             rc, parsed_remarks, remarks_log, remarks_err = nvidia_tools.run_tileiras_remarks(
                 kernel.bytecode_path,
                 arch,
                 prod_cubin,
                 tileiras_exe=tileiras_exe,
                 lineinfo=True,
+                opt_level=opt_level,
                 timeout=opts.timeout,
             )
             if remarks_log:

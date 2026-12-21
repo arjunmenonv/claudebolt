@@ -79,6 +79,7 @@ def analyze_cubin(
     kernel_name: str | None = None,
     source_regions: list[dict[str, Any]] | None = None,
     base_dir: str | None = None,
+    dynamic_smem_bytes: int = 0,
     run_disasm: bool = True,
     timeout: int = 120,
 ) -> tuple[dict[str, str], dict[str, Any], dict[str, Any], dict[str, str]]:
@@ -182,6 +183,8 @@ def analyze_cubin(
             ptxas_log=ptxas_log,
             liveness_peaks=liveness_peaks or None,
             kernel_name=kernel_name,
+            ptx_text=ptx_text,
+            dynamic_smem_bytes=dynamic_smem_bytes,
         )
     else:
         res_dict = {
@@ -261,7 +264,7 @@ def normalize_tileiras_arch(arch: str | None) -> str:
 
 
 def normalize_ptx_arch(arch: str | None) -> str:
-    """CuTe-DSL / `ptxas` accept `sm_100a` on Blackwell and `sm_90a` on Hopper."""
+    """Normalize PTX target arch; preserve explicit ``sm_90``/``sm_100`` vs ``*a``."""
     if not arch:
         return "sm_100a"
     a = arch.strip().lower()
@@ -269,6 +272,4 @@ def normalize_ptx_arch(arch: str | None) -> str:
         a = "sm_" + a[len("compute_"):]
     if not a.startswith("sm_") and a.isdigit():
         a = f"sm_{a}"
-    if a in ("sm_90", "sm_100", "sm_103", "sm_120"):
-        return a + "a"
     return a

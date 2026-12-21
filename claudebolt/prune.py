@@ -344,6 +344,11 @@ def prune_run(
     if not res_path.is_file():
         raise FileNotFoundError(f"{res_path} not found; is this a claudebolt run directory?")
     resources = json.loads(res_path.read_text())
+    if resources.get("vendor") == "nvidia":
+        raise ValueError(
+            "prune_run currently supports AMD (HIP/Triton GCN) runs only; "
+            "NVIDIA PTX/TileIR/SASS slicing is not yet implemented"
+        )
     kernels = resources.get("kernels", [])
 
     matched, unmatched = resolve_kernels(kernels, fragments)

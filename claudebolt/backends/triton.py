@@ -137,7 +137,12 @@ def discover_kernels(cache_dir: Path | str) -> list[CachedKernel]:
         if stem.startswith("__grp__"):
             continue
 
-        k = found.setdefault(stem, CachedKernel(name=stem))
+        # Key by (hash_dir, stem) when the same stem appears in multiple hash
+        # directories so specialized compilations never overwrite each other.
+        key = stem
+        if stem in found and found[stem].cubin_path and found[stem].cubin_path.parent != path.parent:
+            key = f"{stem}_{path.parent.name[:8]}"
+        k = found.setdefault(key, CachedKernel(name=key))
         if ext in _STAGE_EXTS:
             k.stages[ext] = path.read_text(errors="replace")
         elif ext == "cubin":
@@ -252,20 +257,50 @@ def build_resources(kernel: CachedKernel, block_threads: int | None = None) -> d
             asm, kernel_name=kernel.name, block_threads=threads
         )
     else:
-        # NVIDIA, or a build with no assembly stage: report what Triton knows
-        payload = {"arch": str(meta.get("target") or ""), "kernels": [], "warnings": []}
-        if meta.get("n_regs") is not None:
-            payload["kernels"] = [
-                {
-                    "name": kernel.name,
-                    "short": kernel.name,
-                    "demangled": kernel.name,
-                    "vgpr": meta.get("n_regs"),
-                    "spill_vgpr": meta.get("n_spills"),
-                    "lds": meta.get("shared"),
-                }
-            ]
-            payload["primary"] = kernel.name
+        is_nv = isinstance(meta.get("target"), dict) and meta["target"].get("backend") == "cuda"
+        if is_nv:
+            # NVIDIA PTX-only fallback: emit NVIDIA schema keys so viewer.py renders them.
+            payload = {"vendor": "nvidia", "arch": str(meta.get("target") or ""), "kernels": [], "warnings": []}
+            if meta.get("n_regs") is not None:
+                shared_bytes = int(meta.get("shared") or 0)
+                n_regs = int(meta.get("n_regs") or 0)
+                n_spills = int(meta.get("n_spills") or 0)
+                arch_str = _meta_target_arch(meta)
+                nv_arch = f"sm_{arch_str}" if arch_str and not str(arch_str).startswith("sm_") else arch_str
+                limits = resources_mod.nv_hw_limits(nv_arch)
+                occ = resources_mod.derive_nv_occupancy(n_regs, shared_bytes, threads or 256, limits)
+                payload["kernels"] = [
+                    {
+                        "name": kernel.name,
+                        "short": kernel.name,
+                        "demangled": kernel.name,
+                        "regs": n_regs,
+                        "stack_bytes": 0,
+                        "shared_bytes": shared_bytes,
+                        "local_bytes": 0,
+                        "const0_bytes": 0,
+                        "spill_stores": n_spills,
+                        "spill_loads": n_spills,
+                        "barriers": 0,
+                        "occupancy": occ,
+                    }
+                ]
+                payload["primary"] = kernel.name
+        else:
+            # AMD or target-less build with no assembly stage: report what Triton knows
+            payload = {"arch": str(meta.get("target") or ""), "kernels": [], "warnings": []}
+            if meta.get("n_regs") is not None:
+                payload["kernels"] = [
+                    {
+                        "name": kernel.name,
+                        "short": kernel.name,
+                        "demangled": kernel.name,
+                        "vgpr": meta.get("n_regs"),
+                        "spill_vgpr": meta.get("n_spills"),
+                        "lds": meta.get("shared"),
+                    }
+                ]
+                payload["primary"] = kernel.name
 
     triton_meta = {label: meta[key] for key, label in _META_KEYS.items() if key in meta}
     if triton_meta:
@@ -390,14 +425,18 @@ class TritonBackend(Backend):
                     if script_text
                     else None
                 )
+                nv_arch = opts.arch or _meta_target_arch(meta)
+                if nv_arch and not str(nv_arch).startswith("sm_") and str(nv_arch).isdigit():
+                    nv_arch = f"sm_{nv_arch}"
                 nv_stages, resources, sass_artifact, tool_versions = nvidia_tools.analyze_cubin(
                     kernel.cubin_path,
-                    arch=opts.arch,
+                    arch=nv_arch,
                     ptx_text=kernel.stages.get("ptx", ""),
                     block_threads=block_threads,
                     kernel_name=kernel.name,
                     source_regions=source_regions,
                     base_dir=str(script.parent),
+                    dynamic_smem_bytes=int(meta.get("shared") or 0),
                     run_disasm=opts.run_disasm,
                     timeout=opts.timeout,
                 )
@@ -511,6 +550,8 @@ class TritonTileIrBackend(TritonBackend):
 
         with tempfile.TemporaryDirectory(prefix="claudebolt-triton-tileir-") as td:
             remark_cubin = Path(td) / f"{kernel.name}.cubin"
+            rc = -1
+            r_list: list[dict[str, Any]] = []
             if nvidia_tools.find_nvidia_tool("tileiras"):
                 rc, r_list, r_log, _err = nvidia_tools.run_tileiras_remarks(
                     kernel.bytecode_path,
@@ -521,46 +562,47 @@ class TritonTileIrBackend(TritonBackend):
                 )
                 if r_log:
                     dumps.compile_log += f"\n--- tileiras remarks ---\n{r_log}\n"
-                if rc == 0:
-                    remarks = r_list
-                    if prod_cubin is None and remark_cubin.is_file():
-                        prod_cubin = remark_cubin
-
-            if kernel.cubin_path is None and prod_cubin is not None and prod_cubin.is_file():
-                meta = kernel.metadata
-                block_threads = opts.backend_options.get("block_threads")
-                if block_threads is None and meta.get("num_warps"):
-                    block_threads = int(meta["num_warps"]) * int(meta.get("warp_size") or 32)
-                try:
-                    script_text = script.read_text(errors="replace")
-                except OSError:
-                    script_text = ""
-                source_regions = (
-                    debuginfo_mod.parse_source_regions(script_text, str(script))
-                    if script_text
-                    else None
-                )
-                nv_stages, resources, sass_artifact, tool_versions = nvidia_tools.analyze_cubin(
-                    prod_cubin,
-                    arch=tileiras_arch,
-                    ptx_text=kernel.stages.get("ptx", ""),
-                    block_threads=block_threads,
-                    kernel_name=kernel.name,
-                    source_regions=source_regions,
-                    base_dir=str(script.parent),
-                    run_disasm=opts.run_disasm,
-                    timeout=opts.timeout,
-                )
-                dumps.stages.update(nv_stages)
-                triton_meta = {
-                    label: meta[key] for key, label in _META_KEYS.items() if key in meta
-                }
-                if triton_meta:
-                    resources["triton"] = triton_meta
-                dumps.resources = resources
-                dumps.sass = sass_artifact
-                if tool_versions:
-                    dumps.meta.setdefault("tool_versions", {}).update(tool_versions)
+            if rc == 0:
+                remarks = r_list
+                if remark_cubin.is_file():
+                    # Analyze the same cubin that produced remarks.json so
+                    # remarks, resources, and SASS come from a single compilation.
+                    prod_cubin = remark_cubin
+                    meta = kernel.metadata
+                    block_threads = opts.backend_options.get("block_threads")
+                    if block_threads is None and meta.get("num_warps"):
+                        block_threads = int(meta["num_warps"]) * int(meta.get("warp_size") or 32)
+                    try:
+                        script_text = script.read_text(errors="replace")
+                    except OSError:
+                        script_text = ""
+                    source_regions = (
+                        debuginfo_mod.parse_source_regions(script_text, str(script))
+                        if script_text
+                        else None
+                    )
+                    nv_stages, resources, sass_artifact, tool_versions = nvidia_tools.analyze_cubin(
+                        prod_cubin,
+                        arch=tileiras_arch,
+                        ptx_text=kernel.stages.get("ptx", ""),
+                        block_threads=block_threads,
+                        kernel_name=kernel.name,
+                        source_regions=source_regions,
+                        base_dir=str(script.parent),
+                        dynamic_smem_bytes=int(meta.get("shared") or 0),
+                        run_disasm=opts.run_disasm,
+                        timeout=opts.timeout,
+                    )
+                    dumps.stages.update(nv_stages)
+                    triton_meta = {
+                        label: meta[key] for key, label in _META_KEYS.items() if key in meta
+                    }
+                    if triton_meta:
+                        resources["triton"] = triton_meta
+                    dumps.resources = resources
+                    dumps.sass = sass_artifact
+                    if tool_versions:
+                        dumps.meta.setdefault("tool_versions", {}).update(tool_versions)
 
         dumps.remarks = remarks
         return dumps

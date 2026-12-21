@@ -523,3 +523,53 @@ def test_build_sass_artifact_empty_returns_unavailable():
     art = sass.build_sass_artifact("")
     assert art["available"] is False
     assert art["functions"] == []
+
+
+def test_usetmaxreg_not_misclassified_as_tma():
+    assert sass.classify_sass_opcode("USETMAXREG.DEALLOC.CTAPOOL") == "CTRL"
+    assert sass.classify_sass_opcode("SETMAXREG.INC.SYNC.ALIGNED") == "CTRL"
+    assert sass.classify_sass_opcode("UTMALDG.2D") == "TMA"
+    assert sass.classify_sass_opcode("UTMASTG.2D") == "TMA"
+    assert sass.classify_sass_opcode("LDTM.16dp32bit_t0_t15.x32") == "TC/MMA"
+    assert sass.classify_sass_opcode("STTM.16dp32bit_t0_t15.x32") == "TC/MMA"
+    assert sass.classify_sass_opcode("UTCATOMSWS.AND") == "SYNC"
+    assert sass.classify_sass_opcode("VOTEU.ANY") == "SYNC"
+    assert sass.classify_sass_opcode("I2FP.F32.U32") == "FALU"
+    assert sass.classify_sass_opcode("UVIRTCOUNT.DEALLOC.SMPOOL") == "CTRL"
+
+
+def test_parse_life_ranges_inherits_cols_for_subfunctions():
+    plr = """\
+	.section	.text.my_kernel,"ax",@progbits
+	// +-------+------+------+-------+
+	// |  GPR  | PRED | UGPR | UPRED |
+	// +-------+------+------+-------+
+	/*0000*/   NOP ;   // |   1   |   0  |   2  |   0   |
+	.type	$__internal_0_trap,@function
+$__internal_0_trap:
+	/*0010*/   BPT.TRAP 0x1 ;   // |   3   |   1  |   0  |   0   |
+"""
+    res = sass.parse_life_ranges(plr)
+    assert res["functions"]["my_kernel"]["peaks"]["GPR"] == 1
+    assert res["functions"]["$__internal_0_trap"]["peaks"]["GPR"] == 3
+    assert res["functions"]["$__internal_0_trap"]["peaks"]["PRED"] == 1
+
+
+def test_parse_bbcfg_dominator_backedge():
+    dot = """\
+digraph CFG {
+  subgraph "cluster_fn" {
+    entry [label="{0010: BRA cold}"];
+    cold [label="{0000: NOP}"];
+    loop [label="{0020: BRA loop}"];
+    entry -> cold;
+    entry -> loop;
+    loop -> loop;
+  }
+}
+"""
+    res = sass.parse_bbcfg(dot)
+    edges = {(e["src"], e["dst"]): e["is_backedge"] for e in res["functions"]["fn"]["edges"]}
+    assert edges[("entry", "cold")] is False
+    assert edges[("loop", "loop")] is True
+

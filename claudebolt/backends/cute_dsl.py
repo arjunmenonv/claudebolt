@@ -259,7 +259,11 @@ def _dump_stepped_pipeline(compiler, module, pipeline, ir_mod):
 
     try:
         clone = ir_mod.Module.parse(module.operation.get_asm(enable_debug_info=True))
-    except Exception:
+    except Exception as dbg_exc:
+        sys.stderr.write(
+            f"[claudebolt] warning: debug-info MLIR clone failed ({{dbg_exc}}); "
+            "falling back to str(module) (Python source locs will be lost in pass dumps)\\n"
+        )
         try:
             clone = ir_mod.Module.parse(str(module))
         except Exception as exc:
@@ -352,7 +356,7 @@ class CuteArtifact:
 
     @property
     def preferred_mlir(self) -> Path | None:
-        return self.mlir_clean or self.mlir
+        return self.mlir or self.mlir_clean
 
     @property
     def weight(self) -> tuple[int, int, int]:
@@ -440,7 +444,9 @@ def classify_levels(entries: list) -> None:
         if e.level != "mlir":
             continue
         text = f"{e.name} {getattr(e, 'arg', '')}"
-        if _TO_NVVM.search(text):
+        if getattr(e, "arg", "") == "cute-initial" or e.name == "CuTeInitial":
+            level = "cute"
+        elif _TO_NVVM.search(text):
             level = "nvvm"
         elif level == "cute" and _TO_CUTE_NVGPU.search(text):
             level = "cute_nvgpu"
@@ -567,6 +573,14 @@ class CuteDslBackend(Backend):
         mlir_path = art.preferred_mlir
         mlir_text = mlir_path.read_text(errors="replace") if mlir_path and mlir_path.is_file() else ""
 
+        # Best-effort dynamic SMEM extraction from CuTe MLIR launch config.
+        dyn_smem = 0
+        m_dyn = re.search(r"dynamicSmemBytes\s*=\s*%c(\d+)_i\d+", mlir_text)
+        if not m_dyn and (proc.stderr or ""):
+            m_dyn = re.search(r"dynamicSmemBytes\s*=\s*%c(\d+)_i\d+", proc.stderr or "")
+        if m_dyn:
+            dyn_smem = int(m_dyn.group(1))
+
         cubin_path = art.cubin or Path(f"<missing:{art.name}.cubin>")
         stages, resources, sass_artifact, tool_versions = nvidia_tools.analyze_cubin(
             cubin_path,
@@ -576,6 +590,7 @@ class CuteDslBackend(Backend):
             kernel_name=opts.kernel_name,
             source_regions=source_regions,
             base_dir=str(script.parent),
+            dynamic_smem_bytes=dyn_smem,
             run_disasm=opts.run_disasm,
             timeout=opts.timeout,
         )
@@ -597,6 +612,16 @@ class CuteDslBackend(Backend):
         hook_notes = [ln for ln in stderr_text.splitlines() if ln.startswith("[claudebolt]")]
         if hook_notes:
             log += "--- pass-dump notes ---\n" + "\n".join(hook_notes) + "\n"
+
+        skipped_passes: list[str] = []
+        for ln in hook_notes:
+            m_skip = re.search(
+                r"skipped internal unregistered passes during clone dump:\s*(.+)$", ln
+            )
+            if m_skip:
+                skipped_passes.extend(
+                    p.strip() for p in m_skip.group(1).split(",") if p.strip()
+                )
 
         # Prefer the real cubin/res-usage primary kernel name when available.
         kernel_name = (
@@ -622,6 +647,8 @@ class CuteDslBackend(Backend):
                 "ptx": art.ptx.name if art.ptx else "",
                 "mlir": mlir_path.name if mlir_path else "",
             },
+            "cute_skipped_passes": skipped_passes,
+            "cute_dump_diverged": bool(skipped_passes),
             "exit_status": proc.returncode,
         }
 

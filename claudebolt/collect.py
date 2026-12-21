@@ -110,6 +110,17 @@ def sort_stages(exts: list[str]) -> list[str]:
     return sorted(exts, key=lambda e: (STAGE_ORDER.index(e) if e in STAGE_ORDER else 99, e))
 
 
+def _safe_run_name(kernel_name: str) -> str:
+    import hashlib
+    import re
+
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", kernel_name).strip("_.") or "kernel"
+    if len(safe) > 120:
+        digest = hashlib.sha1(kernel_name.encode()).hexdigest()[:8]
+        safe = f"{safe[:111]}_{digest}"
+    return f"{safe}_{_timestamp()}"
+
+
 def write_artifacts(
     dumps: RawDumps,
     artifacts_root: Path | str,
@@ -126,7 +137,7 @@ def write_artifacts(
     artifacts_root = Path(artifacts_root)
     artifacts_root.mkdir(parents=True, exist_ok=True)
 
-    name = run_name or f"{dumps.kernel_name}_{_timestamp()}"
+    name = run_name or _safe_run_name(dumps.kernel_name)
     run_dir = artifacts_root / name
     run_dir.mkdir(parents=True, exist_ok=True)
 

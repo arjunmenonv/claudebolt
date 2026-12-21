@@ -317,3 +317,33 @@ Resource usage:
 def test_amd_collect_resources_has_vendor_amd(kernel_asm):
     out = R.collect_resources(kernel_asm)
     assert out["vendor"] == "amd"
+
+
+def test_collect_nvidia_resources_ptx_launch_hints_and_dynamic_smem():
+    from claudebolt import resources
+    ptx = """\
+.extern .shared .align 1024 .b8 __dynamic_shmem__0[];
+.visible .entry my_k(.param .u64 p0)
+.reqntid 128, 1, 1
+{
+    ret;
+}
+"""
+    res_usage = """\
+Function my_k:
+ REG:39 STACK:0 SHARED:1024 LOCAL:0 TEXTURE:0 SURFACE:0 SAMPLER:0
+"""
+    out = resources.collect_nvidia_resources(
+        res_usage, arch="sm_100a", ptx_text=ptx, dynamic_smem_bytes=213120
+    )
+    k = out["kernels"][0]
+    assert k["occupancy"]["block_threads"] == 128
+    assert k["dynamic_smem_bytes"] == 213120
+    assert k["occupancy"]["blocks_per_sm"] == 1
+    assert k["occupancy"]["occupancy_pct"] == 6.25
+    assert k["occupancy"]["limited_by"] == ["smem"]
+
+    out_unknown = resources.collect_nvidia_resources(res_usage, arch="sm_100a", ptx_text=ptx)
+    assert out_unknown["kernels"][0]["shared_is_static_only"] is True
+    assert any(w["kind"] == "dynamic_smem" for w in out_unknown["warnings"])
+

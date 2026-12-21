@@ -156,7 +156,8 @@ def test_dump_env_sets_required_cute_vars(tmp_path):
     assert env["CUTE_DSL_NO_CACHE"] == "1"
     assert env["CUTE_DSL_LINEINFO"] == "1"
     assert env["CUTE_DSL_KEEP"] == "ir,ir-debug,ptx,cubin"
-    assert env["CUTE_DSL_ARCH"] == "sm_100a"
+    assert env["CUTE_DSL_ARCH"] == "sm_100"
+    assert dump_env(dump_dir, cache_dir, arch="sm_100a", base={"PATH": "/usr/bin"})["CUTE_DSL_ARCH"] == "sm_100a"
     assert env["CUTE_DSL_DUMP_DIR"] == str(dump_dir)
     assert env["CUTE_DSL_CACHE_DIR"] == str(cache_dir)
     assert env["PYTHONUNBUFFERED"] == "1"
@@ -191,7 +192,7 @@ def test_discover_artifacts_groups_clean_mlir_ptx_cubin(tmp_path):
     assert len(arts) == 1
     art = arts[0]
     assert art.name == stem
-    assert art.preferred_mlir == tmp_path / f"cute_dsl_{stem}_clean.mlir"
+    assert art.preferred_mlir == tmp_path / f"cute_dsl_{stem}.mlir"
     assert art.ptx == tmp_path / f"{stem}.sm_100a.ptx"
     assert art.cubin == tmp_path / f"{stem}.sm_100a.cubin"
 
@@ -268,13 +269,13 @@ def test_mocked_collect_returns_expected_raw_dumps(tmp_path, monkeypatch):
     assert dumps.pass_dump_format == "mlir"
     assert dumps.level_ext == {"cute": "mlir", "cute_nvgpu": "mlir", "nvvm": "mlir"}
     assert dumps.kernel_name == "kernel_cutlass_k_mock_0"
-    assert dumps.stages["cute"] == "module { clean }\n"
+    assert dumps.stages["cute"] == "module { raw }\n"
     assert ".target sm_100a" in dumps.stages["ptx"]
     assert "NOP" in dumps.stages["sass"]
     assert dumps.resources == fake_resources
     assert dumps.sass == fake_sass
     assert dumps.level_classifier is classify_levels
-    assert dumps.meta["arch"] == "sm_100a"
+    assert dumps.meta["arch"] == "sm_100"
     assert dumps.meta["tool_versions"] == {"nvdisasm": "13.1"}
     assert any(r["name"] == "mainloop" for r in captured_kwargs["source_regions"])
     assert "stopped clone pass dump" in dumps.compile_log

@@ -337,6 +337,8 @@ def build_model(run_dir: Path, embed_budget: int = DEFAULT_EMBED_BUDGET) -> dict
         "compile_log": log,
         "flags": meta.get("flags", {}),
         "tool_versions": meta.get("tool_versions", {}),
+        "cute_skipped_passes": meta.get("cute_skipped_passes", []),
+        "cute_dump_diverged": bool(meta.get("cute_dump_diverged", False)),
     }
 
 
@@ -1771,10 +1773,13 @@ function renderBanner(){
       ? `${k.peak_live_gpr ?? '-'}G/${k.peak_live_ugpr ?? '-'}U` : null;
     const spills = (k.spill_stores || 0) + (k.spill_loads || 0);
     const stkLoc = (k.stack_bytes || 0) + (k.local_bytes || 0);
+    const smemLabel = k.dynamic_smem_bytes
+      ? `Shared (${(k.shared_bytes||0).toLocaleString()} static + ${k.dynamic_smem_bytes.toLocaleString()} dyn)`
+      : `${(k.shared_bytes||0).toLocaleString()} B${k.shared_is_static_only ? ' (static)' : ''}`;
     parts.push(
       `<div class="kv"><span class="k">Regs</span><span class="v ${o.over_reg_cap?'bad':''}">${k.regs ?? '-'}</span></div>`,
       live ? `<div class="kv"><span class="k">Peak Live</span><span class="v">${live}</span></div>` : "",
-      `<div class="kv"><span class="k">Shared</span><span class="v">${(k.shared_bytes||0).toLocaleString()} B</span></div>`,
+      `<div class="kv"><span class="k" title="Static shared memory from cuobjdump -res-usage (plus dynamicSmemBytes when known)">Shared</span><span class="v">${smemLabel}</span></div>`,
       `<div class="kv"><span class="k">Stack/Local</span><span class="v ${stkLoc?'warn':''}">${stkLoc} B</span></div>`,
       `<div class="kv"><span class="k">Spills</span><span class="v ${spills?'bad':''}">${k.spill_stores||0}st/${k.spill_loads||0}ld</span></div>`,
       `<div class="kv"><span class="k">Blocks/SM</span><span class="v">${o.blocks_per_sm ?? '-'}</span></div>`,
@@ -1803,6 +1808,8 @@ const WARN_LABELS = {
   over_vgpr_cap: "kernels exceed the VGPR encoding cap",
   over_reg_cap: "kernels exceed the register cap",
   no_metadata: "resource metadata missing",
+  dynamic_smem: "kernels use dynamic shared memory (occupancy is an upper bound)",
+  unknown_arch_limits: "kernels use fallback occupancy hardware limits",
 };
 
 // A 144-instantiation build produces ~300 per-kernel warnings.  Printed one
@@ -1810,6 +1817,10 @@ const WARN_LABELS = {
 // click away.
 function warningsHTML(){
   let out = "";
+  if (M.cute_dump_diverged && (M.cute_skipped_passes || []).length)
+    out += `<div class="warnbar">CuTe-DSL clone pass dump skipped ${M.cute_skipped_passes.length} ` +
+      `unregistered internal pass(es) (${esc(M.cute_skipped_passes.join(", "))}); downstream MLIR ` +
+      `passes may diverge from the untouched PTX/cubin build.</div>`;
   if (M.lazy && !M.is_web)
     out += `<div class="warnbar">${(M.artifact_bytes/1e6).toFixed(0)} MB of IR in this run: ` +
       `pass and stage bodies are loaded on demand, so open this page through ` +

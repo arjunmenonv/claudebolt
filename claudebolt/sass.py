@@ -153,6 +153,8 @@ _TC_MMA_BASES = frozenset(
         "UTCCP",
         "UTCLD",
         "UTCST",
+        "LDTM",
+        "STTM",
     }
 )
 
@@ -169,9 +171,11 @@ _SYNC_BASES = frozenset(
         "ERRBAR",
         "FENCE",
         "UTCBAR",
+        "UTCATOMSWS",
         "WARPSYNC",
         "ELECT",
         "VOTE",
+        "VOTEU",
         "YIELD",
         "NANOSLEEP",
         "REDUX",
@@ -249,6 +253,9 @@ _CTRL_BASES = frozenset(
         "BPT",
         "RTT",
         "TRAP",
+        "SETMAXREG",
+        "USETMAXREG",
+        "UVIRTCOUNT",
     }
 )
 
@@ -304,6 +311,7 @@ _FALU_BASES = frozenset(
         "F2FP",
         "F2I",
         "I2F",
+        "I2FP",
         "F2D",
         "D2F",
         "I2D",
@@ -416,17 +424,19 @@ def classify_sass_opcode(opcode: str) -> str:
 
     if base in ("NOP", "UNOP"):
         return "NOP"
-    if "TMA" in op or op.startswith("CP.ASYNC.BULK"):
+    # Match explicit TMA opcodes rather than substring "TMA", which falsely
+    # matches USETMAXREG / SETMAXREG (warp-group register pool reallocation).
+    if base.startswith(("UTMA", "TMA")):
         return "TMA"
     if base in _SYNC_BASES or base.startswith(("BAR", "BSYNC", "MEMBAR", "DEPBAR", "ERRBAR", "UTCBAR")):
         return "SYNC"
     if (
         base in _TC_MMA_BASES
         or base.endswith("MMA")
-        or base.startswith(("UTCQMMA", "UTCMMA", "UTCPMMA", "UTCSHIFT", "TCGEN05", "WGMMA", "QGMMA", "HGMMA"))
+        or base.startswith(("UTCQMMA", "UTCMMA", "UTCPMMA", "UTCSHIFT", "WGMMA", "QGMMA", "HGMMA"))
     ):
         return "TC/MMA"
-    if base in _GMEM_BASES or op.startswith("CP.ASYNC"):
+    if base in _GMEM_BASES:
         return "GMEM"
     if base in _SMEM_BASES:
         return "SMEM"
@@ -645,9 +655,11 @@ def parse_nvdisasm(text: str) -> dict[str, Any]:
             continue
 
         if line.lstrip().startswith("//##"):
-            im = _NV_INLINED_AT_RE.search(line)
-            if im and cur_inlined_chain:
-                cur_inlined_chain.append({"file": im.group("file"), "line": int(im.group("line"))})
+            if cur_inlined_chain:
+                for im in _NV_INLINED_AT_RE.finditer(line):
+                    cur_inlined_chain.append(
+                        {"file": im.group("file"), "line": int(im.group("line"))}
+                    )
             i += 1
             continue
 
@@ -714,13 +726,18 @@ def parse_life_ranges(plr_text: str) -> dict[str, Any]:
     saw_sep = False
     in_symbols = False
 
-    def _ensure_fn(name: str) -> None:
+    def _ensure_fn(name: str, *, inherit_cols: bool = False) -> None:
         nonlocal cur_name, cur_cols, cur_by_pc, cur_peaks, saw_sep
         if cur_name == name:
             return
+        prev_cols = list(cur_cols) if inherit_cols else []
         cur_name = name
         if name not in functions:
-            functions[name] = {"columns": [], "peaks": {}, "by_pc": {}}
+            functions[name] = {"columns": list(prev_cols), "peaks": {c: 0 for c in prev_cols}, "by_pc": {}}
+        elif prev_cols and not functions[name]["columns"]:
+            functions[name]["columns"].extend(prev_cols)
+            for c in prev_cols:
+                functions[name]["peaks"].setdefault(c, 0)
         entry = functions[name]
         cur_cols = entry["columns"]
         cur_by_pc = entry["by_pc"]
@@ -736,12 +753,14 @@ def parse_life_ranges(plr_text: str) -> dict[str, Any]:
 
         sm = _NV_SECTION_RE.match(line)
         if sm:
-            _ensure_fn(sm.group("name"))
+            _ensure_fn(sm.group("name"), inherit_cols=False)
             continue
 
         fm = _NV_TYPE_FUNC_RE.match(line)
         if fm:
-            _ensure_fn(fm.group("name"))
+            # Sub-functions ($__internal_*) inside the same .section do not
+            # repeat the | GPR | PRED | ... | header line in nvdisasm -plr.
+            _ensure_fn(fm.group("name"), inherit_cols=True)
             continue
 
         if _PLR_SEP_RE.search(line):
@@ -964,17 +983,47 @@ def parse_bbcfg(dot_text: str) -> dict[str, Any]:
                 blocks.append(blk)
                 block_by_id[nid] = blk
 
+        # Compute dominators from the entry block so loop back-edges are true
+        # natural-loop back-edges (dst dominates src), not merely lower-PC jumps
+        # to compiler-reordered cold blocks.
+        dom: dict[str, set[str]] = {}
+        if blocks:
+            all_ids = [b["id"] for b in blocks]
+            all_set = set(all_ids)
+            entry_id = all_ids[0]
+            preds: dict[str, list[str]] = {bid: [] for bid in all_ids}
+            for src, dst in raw_edges:
+                if src in all_set and dst in all_set:
+                    preds[dst].append(src)
+            dom[entry_id] = {entry_id}
+            for bid in all_ids[1:]:
+                dom[bid] = set(all_set)
+            changed = True
+            while changed:
+                changed = False
+                for bid in all_ids[1:]:
+                    if not preds[bid]:
+                        new_dom = {bid}
+                    else:
+                        new_dom = set.intersection(*(dom[p] for p in preds[bid])) | {bid}
+                    if new_dom != dom[bid]:
+                        dom[bid] = new_dom
+                        changed = True
+
         edges: list[dict[str, Any]] = []
         for src, dst in raw_edges:
             sb = block_by_id.get(src)
             db = block_by_id.get(dst)
-            is_backedge = (
-                sb is not None
-                and db is not None
-                and sb["pc_start"] is not None
-                and db["pc_start"] is not None
-                and db["pc_start"] <= sb["pc_start"]
-            )
+            if src in dom and dst in dom:
+                is_backedge = dst in dom[src]
+            else:
+                is_backedge = (
+                    sb is not None
+                    and db is not None
+                    and sb["pc_start"] is not None
+                    and db["pc_start"] is not None
+                    and db["pc_start"] <= sb["pc_start"]
+                )
             edges.append({"src": src, "dst": dst, "is_backedge": is_backedge})
 
         functions[fn_name] = {

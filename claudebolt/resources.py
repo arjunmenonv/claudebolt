@@ -804,6 +804,50 @@ def derive_nv_occupancy(
     }
 
 
+_PTX_ENTRY_RE = re.compile(r"\.entry\s+(?P<name>[\w.$]+)\s*\(")
+_PTX_REQNTID_RE = re.compile(
+    r"\.reqntid\s+(?P<x>\d+)(?:\s*,\s*(?P<y>\d+))?(?:\s*,\s*(?P<z>\d+))?"
+)
+_PTX_MAXNTID_RE = re.compile(
+    r"\.maxntid\s+(?P<x>\d+)(?:\s*,\s*(?P<y>\d+))?(?:\s*,\s*(?P<z>\d+))?"
+)
+_PTX_EXTERN_SMEM_RE = re.compile(r"\.extern\s+\.shared\b")
+
+
+def parse_ptx_launch_hints(ptx_text: str) -> dict[str, dict[str, Any]]:
+    """Extract per-entry ``.reqntid`` / ``.maxntid`` and dynamic-SMEM hints from PTX."""
+    if not ptx_text:
+        return {}
+    has_extern_smem = bool(_PTX_EXTERN_SMEM_RE.search(ptx_text))
+    hints: dict[str, dict[str, Any]] = {}
+    cur_name: str | None = None
+    for line in ptx_text.splitlines():
+        me = _PTX_ENTRY_RE.search(line)
+        if me:
+            cur_name = me.group("name")
+            hints.setdefault(
+                cur_name,
+                {"reqntid": None, "maxntid": None, "has_extern_smem": has_extern_smem},
+            )
+            continue
+        if cur_name is None:
+            continue
+        mr = _PTX_REQNTID_RE.search(line)
+        if mr and hints[cur_name]["reqntid"] is None:
+            x = int(mr.group("x"))
+            y = int(mr.group("y") or 1)
+            z = int(mr.group("z") or 1)
+            hints[cur_name]["reqntid"] = x * y * z
+            continue
+        mm = _PTX_MAXNTID_RE.search(line)
+        if mm and hints[cur_name]["maxntid"] is None:
+            x = int(mm.group("x"))
+            y = int(mm.group("y") or 1)
+            z = int(mm.group("z") or 1)
+            hints[cur_name]["maxntid"] = x * y * z
+    return hints
+
+
 def collect_nvidia_resources(
     res_usage_text: str,
     arch: str | None = None,
@@ -811,10 +855,13 @@ def collect_nvidia_resources(
     ptxas_log: str = "",
     liveness_peaks: dict[str, dict[str, int]] | None = None,
     kernel_name: str | None = None,
+    ptx_text: str = "",
+    dynamic_smem_bytes: int = 0,
 ) -> dict[str, Any]:
     """Build the ``resources.json`` payload from NVIDIA ``cuobjdump``/``ptxas`` outputs."""
     parsed = parse_cuobjdump_res_usage(res_usage_text) if res_usage_text else []
     ptxas = parse_ptxas_verbose(ptxas_log) if ptxas_log else {}
+    ptx_hints = parse_ptx_launch_hints(ptx_text) if ptx_text else {}
 
     if not parsed and ptxas:
         for name, info in ptxas.items():
@@ -865,13 +912,13 @@ def collect_nvidia_resources(
 
     plain = demangle([k["name"] for k in parsed])
     peaks = liveness_peaks or {}
-    threads = block_threads or 256
 
     for k in parsed:
         name = k["name"]
         demangled = plain.get(name, name)
         short = short_name(demangled)
         ptx = ptxas.get(name, {})
+        hint = ptx_hints.get(name, {})
 
         regs = int(k.get("regs") or ptx.get("regs", 0))
         stack_bytes = int(k.get("stack_bytes") or ptx.get("stack_bytes", 0))
@@ -882,12 +929,32 @@ def collect_nvidia_resources(
         spill_loads = int(ptx.get("spill_loads", 0))
         barriers = int(ptx.get("barriers", 0))
 
+        dyn_smem = max(0, int(dynamic_smem_bytes or 0))
+        has_extern_smem = bool(hint.get("has_extern_smem")) or dyn_smem > 0
+        total_smem = shared_bytes + dyn_smem
+
+        threads = (
+            block_threads
+            or hint.get("reqntid")
+            or hint.get("maxntid")
+            or 256
+        )
+
         live = peaks.get(name) or {}
         peak_live_gpr = live.get("peak_live_gpr", live.get("gpr"))
         peak_live_ugpr = live.get("peak_live_ugpr", live.get("ugpr"))
         peak_live_pred = live.get("peak_live_pred", live.get("pred"))
 
-        occupancy = derive_nv_occupancy(regs, shared_bytes, threads, limits)
+        occupancy = derive_nv_occupancy(regs, total_smem, threads, limits)
+        if has_extern_smem and dyn_smem == 0:
+            payload["warnings"].append(
+                {
+                    "kind": "dynamic_smem",
+                    "kernel": short,
+                    "text": "kernel uses extern .shared (dynamic SMEM); cuobjdump reports static "
+                    "SMEM only, so actual occupancy may be lower at launch",
+                }
+            )
 
         if spill_stores or spill_loads:
             payload["warnings"].append(
@@ -908,25 +975,28 @@ def collect_nvidia_resources(
                 }
             )
 
-        payload["kernels"].append(
-            {
-                "name": name,
-                "demangled": demangled,
-                "short": short,
-                "regs": regs,
-                "stack_bytes": stack_bytes,
-                "shared_bytes": shared_bytes,
-                "local_bytes": local_bytes,
-                "const0_bytes": const0_bytes,
-                "spill_stores": spill_stores,
-                "spill_loads": spill_loads,
-                "barriers": barriers,
-                "peak_live_gpr": peak_live_gpr,
-                "peak_live_ugpr": peak_live_ugpr,
-                "peak_live_pred": peak_live_pred,
-                "occupancy": occupancy,
-            }
-        )
+        kentry: dict[str, Any] = {
+            "name": name,
+            "demangled": demangled,
+            "short": short,
+            "regs": regs,
+            "stack_bytes": stack_bytes,
+            "shared_bytes": shared_bytes,
+            "local_bytes": local_bytes,
+            "const0_bytes": const0_bytes,
+            "spill_stores": spill_stores,
+            "spill_loads": spill_loads,
+            "barriers": barriers,
+            "peak_live_gpr": peak_live_gpr,
+            "peak_live_ugpr": peak_live_ugpr,
+            "peak_live_pred": peak_live_pred,
+            "occupancy": occupancy,
+        }
+        if dyn_smem > 0:
+            kentry["dynamic_smem_bytes"] = dyn_smem
+        if has_extern_smem:
+            kentry["shared_is_static_only"] = dyn_smem == 0
+        payload["kernels"].append(kentry)
 
     payload["primary"] = payload["kernels"][0]["name"]
     return payload
