@@ -2458,7 +2458,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:1:-:1"
           },
-          "cls": "SYNC",
+          "cls": "TMEM",
           "src_file": "/workspace/cutlass/examples/python/CuTeDSL/blackwell/dense_gemm.py",
           "src_line": 693,
           "inlined_chain": [
@@ -2712,7 +2712,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:1:-:2"
           },
-          "cls": "SYNC",
+          "cls": "TMEM",
           "src_file": "/workspace/cutlass/examples/python/CuTeDSL/blackwell/dense_gemm.py",
           "src_line": 693,
           "inlined_chain": [
@@ -8775,7 +8775,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:-:-:1"
           },
-          "cls": "CTRL",
+          "cls": "REG",
           "src_file": "/workspace/cutlass/examples/python/CuTeDSL/blackwell/dense_gemm.py",
           "src_line": 806,
           "inlined_chain": [
@@ -9613,7 +9613,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:2:-:2"
           },
-          "cls": "TC/MMA",
+          "cls": "TMEM",
           "src_file": "/workspace/cutlass/examples/python/CuTeDSL/blackwell/dense_gemm.py",
           "src_line": 1017,
           "inlined_chain": [
@@ -10886,7 +10886,7 @@
             ],
             "ctrl_str": "46:-:1:-:2"
           },
-          "cls": "TC/MMA",
+          "cls": "TMEM",
           "src_file": "/workspace/cutlass/examples/python/CuTeDSL/blackwell/dense_gemm.py",
           "src_line": 1017,
           "inlined_chain": [
@@ -12159,7 +12159,7 @@
             ],
             "ctrl_str": "46:-:1:-:2"
           },
-          "cls": "TC/MMA",
+          "cls": "TMEM",
           "src_file": "/workspace/cutlass/examples/python/CuTeDSL/blackwell/dense_gemm.py",
           "src_line": 1017,
           "inlined_chain": [
@@ -13432,7 +13432,7 @@
             ],
             "ctrl_str": "46:-:1:-:2"
           },
-          "cls": "TC/MMA",
+          "cls": "TMEM",
           "src_file": "/workspace/cutlass/examples/python/CuTeDSL/blackwell/dense_gemm.py",
           "src_line": 1017,
           "inlined_chain": [
@@ -15721,7 +15721,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:3:-:-:1"
           },
-          "cls": "SYNC",
+          "cls": "TMEM",
           "src_file": "/workspace/cutlass/examples/python/CuTeDSL/blackwell/dense_gemm.py",
           "src_line": 832,
           "inlined_chain": [
@@ -20382,13 +20382,15 @@
         "class_counts": {
           "MOV/LDC": 103,
           "IALU": 178,
-          "CTRL": 54,
+          "CTRL": 53,
           "TMA": 15,
-          "SYNC": 101,
+          "SYNC": 98,
           "NOP": 8,
           "FALU": 67,
+          "TMEM": 7,
           "SMEM": 25,
-          "TC/MMA": 8
+          "TC/MMA": 4,
+          "REG": 1
         },
         "barrier_counts": {
           "wr": {

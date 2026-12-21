@@ -1,12 +1,6 @@
 {
   "files": [
     {
-      "path": "/usr/local/lib/python3.12/dist-packages/typing_extensions.py",
-      "name": "typing_extensions.py",
-      "lines": 4423,
-      "artifact": "c42cff1d_typing_extensions.py"
-    },
-    {
       "path": "/workspace/claudebolt/claudebolt/examples/cute_blackwell_gemm.py",
       "name": "cute_blackwell_gemm.py",
       "lines": 51,

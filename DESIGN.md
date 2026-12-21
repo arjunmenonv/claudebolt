@@ -249,8 +249,9 @@ flowchart TD
 - Writes `NNN_<level>_<pass>.<ext>` with a `// Key: value` header separated from the body by `// =====`.
 - `pipeline.classify()` groups passes into phases (`frontend`, `middle`, `target-ir`, `isel`, `codegen`, etc.). By default only hardware-relevant pass bodies are written to disk (skipping target-independent middle-end noise while keeping every pass listed in `COMPILER_PASSES.txt` as `(body not saved)`). Pass `--all-phases` to retain everything.
 
-### 4.2 SASS Control Bits, Liveness, BB CFG & Remarks (`claudebolt/sass.py`, 1482L)
+### 4.2 SASS Control Bits, Liveness, BB CFG & Remarks (`claudebolt/sass.py`, 1553L)
 - **Control-word decoding (`decode_control_word`)**: ports Triton's MIT `python/triton/tools/disasm.py` `parseCtrl` verbatim — decodes only the 5 proven fields from `hi64`: `stall` (0–15), `yield_flag`, `wrtdb` (`0..5` or `None`), `readb` (`0..5` or `None`), and `watdb` / `wait_barriers` (list of `0..5`).
+- **Opcode classification (`classify_sass_opcode`)**: uses explicit frozenset allowlists (`_TMA_BASES`, `_TMEM_BASES`, `_REG_BASES`, `_SYNC_BASES`, `_TC_MMA_BASES`, etc.) rather than prefix/substring matching, preventing false matches (e.g. `USETMAXREG`/`SETMAXREG` classify as `REG`, `LDTM`/`STTM`/`UTCATOMSWS` as `TMEM`, and unknown mnemonics fall through to `OTHER`).
 - **64-bit precision guard**: `lo64` and `hi64` are serialized as 16-digit lowercase hex strings (`"0x..."`), because `watdb` sits at bits 52–57 above JavaScript's `Number.MAX_SAFE_INTEGER` (2^53 - 1).
 - **Exact `sass.json` schema**:
   ```json
@@ -272,13 +273,13 @@ flowchart TD
   ```
 - **`remarks.json`**: JSON **list** of parsed `tileiras --remarks=all` YAML records (`kind`, `pass`, `name`, `function`, `debug_loc`, `remark_id`, `remark`, deduplicated `reasons`, `args`).
 
-### 4.3 Source Correlation & Region Markers (`claudebolt/debuginfo.py`, 1094L)
+### 4.3 Source Correlation & Region Markers (`claudebolt/debuginfo.py`, 1109L)
 - **Why comment markers instead of Python context managers:** custom AST compilers in cuTile and Triton reject arbitrary `with mca.analysis:` blocks. `# CLAUDEBOLT-BEGIN <name>` / `# CLAUDEBOLT-END <name>` (and `# LLVM-MCA-BEGIN`/`-END` aliases) incur zero runtime overhead, zero AST rejections, and zero scheduling perturbation.
 - **Deterministic attribution:** `scope_regions()` matches `nvdisasm -gi` inline stacks (preferring normalized exact/suffix match; basename fallback only when no exact match exists) against marker line ranges, then computes every enclosing `nvdisasm -bbcfg` basic block with exact accounting: `total == attributed + line0 + other`.
 - **3-pane `correlation.json`:** carries `panes` (e.g., `Source | LLVM IR | GCN`, `Source | PTX | SASS`, or `Source | TileIR | SASS`), forward `map["path:line"]`, interned `keys[]`, reverse `<ext>_index` maps (`ll_index`, `s_index`, `ptx_index`, `sass_index`, `tileir_index`, `cute_index`), and direct `ptx_to_sass` / `sass_to_ptx` tables derived from `nvdisasm -gp`.
 - `SourceIndex.to_dict()` omits `"regions"` when empty to remain backward-compatible with existing AMD fixtures/tests.
 
-### 4.4 Resource & Occupancy Models (`claudebolt/resources.py`, 932L)
+### 4.4 Resource & Occupancy Models (`claudebolt/resources.py`, 1095L)
 - Discriminated by `"vendor"`:
   - **`"amd"`**: parses `.amdgpu_metadata` (`VGPR`, `AGPR`, `SGPR`, static `LDS`, `scratch`, spills) and derives per-WGP occupancy using `HwLimits` (explicit entries for `gfx90a`, `gfx942`, `gfx1030`, `gfx1100`, `gfx1200`, `gfx1201`; emits `unknown_arch_limits` warning on fallback).
   - **`"nvidia"`**: parses `cuobjdump -res-usage` and `ptxas -v2`, reads PTX `.reqntid`/`.maxntid` and `.extern .shared` hints (plus `dynamicSmemBytes` from CuTe MLIR / Triton metadata when available), merges `peak_live_gpr`/`peak_live_ugpr`/`peak_live_pred` from `sass.json`, and derives per-SM occupancy via `NvHwLimits` (`sm_80`..`sm_121a`).
@@ -293,7 +294,7 @@ flowchart TD
 
 | File | Produced By | Purpose |
 |---|---|---|
-| `run.json` | `collect.py` | Backend name, kernel name, `ir_levels`, `stages`, `meta` (`tool_versions`) |
+| `run.json` | `collect.py` | Backend name, kernel name, `ir_levels`, `stages`, `meta` (`tool_versions`, plus `cute_skipped_passes` / `cute_dump_diverged` on CuTe-DSL clone-stepping divergence) |
 | `COMPILER_PASSES.txt` | `parse_passes.py` | Complete ordered pass table (including skipped middle-end passes) |
 | `NNN_<level>_<pass>.<ext>` | `parse_passes.py` | Saved IR pass bodies with `// Key: value` headers |
 | `stage_final.*` | Backend | Final artifacts (AMD: `.ll`, `.s`, `.disasm`, `.mca`; NVIDIA: `.cutile`/`.cute`/`.ttir`, `.tileir`, `.ptx`, `.sass`) |
@@ -360,12 +361,12 @@ flowchart LR
   - **Pass table / Compile log:** verbatim `COMPILER_PASSES.txt` and `compile_log.txt`.
   - **In-pane find:** `Ctrl+F` / `⌘F` highlights matches inside any active pane using the CSS Custom Highlight API with prev/next navigation.
 
-### 5.2 Static GitHub Pages Hosting & `.zip` Upload (`claudebolt/web.py`, 616L)
+### 5.2 Static GitHub Pages Hosting & `.zip` Upload (`claudebolt/web.py`, 644L)
 - **CLI subcommands:**
   - `python3 -m claudebolt.web export <run_dir> --zip <out.zip> [--include-raw]` — packs portable files (`ZIP_DEFLATED`), excluding `raw_pass_dump.txt`, `*.cubin`, `*.hsaco`, and `viewer.html` by default (e.g. `cutile_gemm` zips down to **~98 KB**).
-  - `python3 -m claudebolt.web build --out docs/ --run <dir>=<slug> ...` — populates `docs/runs/<slug>/` with each run's portable files plus `index.json`, writes `docs/runs/manifest.json`, writes `docs/.nojekyll`, and renders `docs/index.html` reusing `viewer.py`'s exact CSS/JS/DOM.
+  - `python3 -m claudebolt.web build --out docs/ --run <dir>=<slug> ...` — populates `docs/runs/<slug>/` with each run's portable files plus `index.json` (embedding compact `pass_meta` so initial load fetches 0 pass bodies), writes `docs/runs/manifest.json`, writes `docs/.nojekyll`, and renders `docs/index.html` reusing `viewer.py`'s exact CSS/JS/DOM (`is_web: true` suppresses the local `serve.py` lazy-load banner).
 - **Why `docs/` contains no markdown:** GitHub Pages deploys `docs/` verbatim via `.github/workflows/pages.yml` (`actions/upload-pages-artifact` + `actions/deploy-pages`). Contributor markdown guides therefore live in `guides/`.
-- **Curated bundle footprint:** **8.9 MB total** (`docs/index.html` 160 KB, `cutile-gemm` 1.2 MB, `triton-tileir-matmul` 1.8 MB, `cute-blackwell-gemm` 5.8 MB).
+- **Curated bundle footprint:** **9.4 MB total** (`docs/index.html` 164 KB, `cutile-gemm` 1.2 MB, `triton-tileir-matmul` 2.0 MB, `cute-blackwell-gemm` 6.0 MB).
 - **Pure-JS ZIP loader (`openZipStore`):** locates the ZIP End-of-Central-Directory (EOCD) record, walks the Central Directory, handles `method 0` (STORED) directly and `method 8` (DEFLATE) via browser-native `new DecompressionStream("deflate-raw")`, and strips a common leading folder prefix so plain `zip -r` archives work alongside `claudebolt.web export`.
 - **URL routing & blog embedding:**
   - `?run=<slug>` loads `docs/runs/<slug>/`.
@@ -385,10 +386,10 @@ Pure-stdlib auditor run with `--strict` on real compiled runs (catches silent pa
 | `run.json` | Presence and valid JSON (`backend`, `kernel_name`) |
 | `pass_table_parity` | Every saved file listed in `COMPILER_PASSES.txt` exists on disk |
 | `resources_vs_cuobjdump` | `resources.json` (`regs`, `shared_bytes`, `stack_bytes`) matches raw `cuobjdump -res-usage` verbatim |
-| `sass_vs_emit_json` | Parsed `sass.json` instruction counts agree with `nvdisasm --emit-json` |
+| `sass_vs_emit_json` | Parsed `sass.json` instruction counts (grouping `$__internal_*` sub-functions into their enclosing entry) match `nvdisasm --emit-json` exactly |
 | `region_bb_coverage` | Every enclosing BB in `sass.regions` satisfies `attributed + line0 + other == total` |
-| `correlation_bounds` | All reverse-index line numbers (`ll_index`, `s_index`, `ptx_index`, `sass_index`, `tileir_index`, `cute_index`) and `ptx_to_sass` entries stay within `stage_final.*` line bounds |
-| `viewer_self_contained` | Zero external `http(s)://` `src`/`href` attributes and valid `window.__CB__` JSON inside `viewer.html` |
+| `correlation_bounds` | All reverse-index line numbers (`ll_index`, `s_index`, `ptx_index`, `sass_index`, `tileir_index`, `cute_index`), `ptx_to_sass`, and `sass_to_ptx` entries stay within `stage_final.*` line bounds |
+| `viewer_self_contained` | Zero external `http(s)://` `src`/`href` attributes, exact 2 `</script>` tags, and valid `window.__CB__` JSON inside `viewer.html` (or `web_index_integrity` with `--web`) |
 
 ### 6.2 Two-Tier Testing & CI
 - **Unit tests (`make test` / `pytest -q -m "not integration"`):** 529 hermetic test cases on checked-in real tool fixtures under `tests/fixtures/` (AMD + NVIDIA). Runs on Python 3.11 & 3.12 in `.github/workflows/ci.yml` alongside `docs/index.html` zero-CDN and Node JS syntax validation.
@@ -399,14 +400,14 @@ Pure-stdlib auditor run with `--strict` on real compiled runs (catches silent pa
 | Order | File | Size | What to Check During Review |
 |---|---|---|---|
 | 1 | `claudebolt/backends/base.py` & `__init__.py` | 121L + 34L | `RawDumps` fields (`sass`, `remarks`), lazy `_REGISTRY` (no top-level SDK imports) |
-| 2 | `claudebolt/sass.py` | 1482L | `decode_control_word()` matches Triton MIT `parseCtrl`; `lo64`/`hi64` stay hex strings; `scope_regions()` exact BB coverage sum |
-| 3 | `claudebolt/resources.py` | 932L | `NvHwLimits` table values; `vendor` split leaves AMD `HwLimits` & output untouched |
-| 4 | `claudebolt/debuginfo.py` | 1094L | `parse_source_regions()` markers; `#cuda_tile.di_loc` & `#loc` handling; empty `"regions"` omitted in `SourceIndex.to_dict()` |
-| 5 | `claudebolt/backends/nvidia_tools.py` | 240L | Separate `nvdisasm` calls (`-plr` ignores `-gi`/`-gp`); `run_tileiras_remarks()` |
-| 6 | `claudebolt/backends/cutile.py`, `cute_dsl.py`, `triton.py` | 585L / 646L / 565L | Subprocess isolation; `cute_dsl` clones `ir.Module` and runs untouched `orig_compile`; single prod `tileiras` binary |
-| 7 | `claudebolt/viewer.py` | 3178L | `ArtifactStore` & `bootViewer` state reset; XSS escaping via `esc()` + `_json_for_script()`; zero `"cdn"` / external URLs; exact 2 `</script>` tags |
-| 8 | `claudebolt/web.py` | 616L | `collect_portable_files()` excludes `raw_pass_dump.txt` / binaries; `openZipStore()` EOCD/CD/LFH bounds and `DecompressionStream('deflate-raw')` |
-| 9 | `scripts/audit_run.py` | 244L | All 7 cross-tool checks; `--strict` exit code |
+| 2 | `claudebolt/sass.py` | 1553L | `decode_control_word()` matches Triton MIT `parseCtrl`; `lo64`/`hi64` stay hex strings; explicit opcode allowlists (`TMEM`, `REG`); `scope_regions()` exact BB coverage sum |
+| 3 | `claudebolt/resources.py` | 1095L | `NvHwLimits` table values; `vendor` split leaves AMD `HwLimits` & output untouched |
+| 4 | `claudebolt/debuginfo.py` | 1109L | `parse_source_regions()` markers; `#cuda_tile.di_loc` & `#loc` handling; empty `"regions"` omitted in `SourceIndex.to_dict()` |
+| 5 | `claudebolt/backends/nvidia_tools.py` | 275L | Separate `nvdisasm` calls (`-plr` ignores `-gi`/`-gp`); `run_tileiras_remarks()` |
+| 6 | `claudebolt/backends/cutile.py`, `cute_dsl.py`, `triton.py` | 589L / 676L / 617L | Subprocess isolation; `cute_dsl` clones `ir.Module`, runs untouched `orig_compile`, records `cute_dump_diverged`; single prod `tileiras` binary |
+| 7 | `claudebolt/viewer.py` | 3215L | `ArtifactStore` & `bootViewer` state reset; XSS escaping via `esc()` + `_json_for_script()`; zero `"cdn"` / external URLs; exact 2 `</script>` tags |
+| 8 | `claudebolt/web.py` | 644L | `collect_portable_files()` excludes `raw_pass_dump.txt` / binaries; `pass_meta` in `index.json`; `is_web: true`; `openZipStore()` EOCD/CD/LFH bounds and `DecompressionStream('deflate-raw')` |
+| 9 | `scripts/audit_run.py` | 296L | All cross-tool checks (`--web` for web bundles); `--strict` exit code |
 | 10 | `.github/workflows/{ci,pages}.yml`, `Makefile`, `cuda.sh` | — | CI Python matrix + Node JS check; Pages deploys `docs/` only; `cuda.sh` has no hardcoded host paths |
 
 > **Known limitation noted before push:** Live visual clicks inside desktop

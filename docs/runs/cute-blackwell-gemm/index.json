@@ -43,7 +43,6 @@
     "sources.json",
     "sources/2ba2b57c_dense_gemm.py",
     "sources/3627ffce_cute_blackwell_gemm.py",
-    "sources/c42cff1d_typing_extensions.py",
     "stage_final.cute",
     "stage_final.ptx",
     "stage_final.sass"

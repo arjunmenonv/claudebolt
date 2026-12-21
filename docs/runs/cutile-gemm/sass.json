@@ -2702,7 +2702,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:1:-:2"
           },
-          "cls": "SYNC",
+          "cls": "TMEM",
           "src_file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
           "src_line": 23,
           "inlined_chain": [
@@ -2920,7 +2920,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:1:-:2"
           },
-          "cls": "SYNC",
+          "cls": "TMEM",
           "src_file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
           "src_line": 23,
           "inlined_chain": [
@@ -3392,7 +3392,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:-:-:1"
           },
-          "cls": "CTRL",
+          "cls": "REG",
           "src_file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
           "src_line": 23,
           "inlined_chain": [
@@ -4444,7 +4444,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:-:-:1"
           },
-          "cls": "TC/MMA",
+          "cls": "TMEM",
           "src_file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
           "src_line": 30,
           "inlined_chain": [
@@ -4480,7 +4480,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:1:-:1"
           },
-          "cls": "TC/MMA",
+          "cls": "TMEM",
           "src_file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
           "src_line": 30,
           "inlined_chain": [
@@ -5928,7 +5928,7 @@
             ],
             "ctrl_str": "02:-:1:Y:0"
           },
-          "cls": "CTRL",
+          "cls": "REG",
           "src_file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
           "src_line": 23,
           "inlined_chain": [
@@ -9021,7 +9021,7 @@
             ],
             "ctrl_str": "14:-:1:Y:0"
           },
-          "cls": "CTRL",
+          "cls": "REG",
           "src_file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
           "src_line": 23,
           "inlined_chain": [
@@ -11556,7 +11556,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:1:Y:0"
           },
-          "cls": "CTRL",
+          "cls": "REG",
           "src_file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
           "src_line": 23,
           "inlined_chain": [
@@ -13342,7 +13342,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:1:Y:0"
           },
-          "cls": "CTRL",
+          "cls": "REG",
           "src_file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
           "src_line": 23,
           "inlined_chain": [
@@ -14547,7 +14547,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:1:-:-:1"
           },
-          "cls": "SYNC",
+          "cls": "TMEM",
           "src_file": "/workspace/claudebolt/claudebolt/examples/cutile_gemm.py",
           "src_line": 23,
           "inlined_chain": [
@@ -16663,15 +16663,17 @@
         "yield_pct": 22.76,
         "class_counts": {
           "MOV/LDC": 64,
-          "CTRL": 53,
+          "CTRL": 48,
           "IALU": 176,
-          "SYNC": 90,
+          "SYNC": 87,
           "NOP": 12,
+          "TMEM": 5,
           "SMEM": 13,
-          "TC/MMA": 4,
+          "REG": 5,
           "FALU": 36,
           "SFU": 2,
-          "TMA": 7
+          "TMA": 7,
+          "TC/MMA": 2
         },
         "barrier_counts": {
           "wr": {

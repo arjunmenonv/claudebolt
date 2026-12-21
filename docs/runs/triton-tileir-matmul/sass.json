@@ -2090,7 +2090,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:0:-:2"
           },
-          "cls": "SYNC",
+          "cls": "TMEM",
           "src_file": "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py",
           "src_line": 10,
           "inlined_chain": [
@@ -2308,7 +2308,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:0:-:2"
           },
-          "cls": "SYNC",
+          "cls": "TMEM",
           "src_file": "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py",
           "src_line": 10,
           "inlined_chain": [
@@ -2780,7 +2780,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:-:-:1"
           },
-          "cls": "CTRL",
+          "cls": "REG",
           "src_file": "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py",
           "src_line": 10,
           "inlined_chain": [
@@ -3400,7 +3400,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:0:-:2"
           },
-          "cls": "CTRL",
+          "cls": "REG",
           "src_file": "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py",
           "src_line": 10,
           "inlined_chain": [
@@ -12007,7 +12007,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:-:-:1"
           },
-          "cls": "TC/MMA",
+          "cls": "TMEM",
           "src_file": "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py",
           "src_line": 25,
           "inlined_chain": [
@@ -12043,7 +12043,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:-:-:2"
           },
-          "cls": "TC/MMA",
+          "cls": "TMEM",
           "src_file": "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py",
           "src_line": 25,
           "inlined_chain": [
@@ -22284,7 +22284,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:0:-:2"
           },
-          "cls": "CTRL",
+          "cls": "REG",
           "src_file": "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py",
           "src_line": 10,
           "inlined_chain": [
@@ -29449,7 +29449,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:-:-:1"
           },
-          "cls": "TC/MMA",
+          "cls": "TMEM",
           "src_file": "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py",
           "src_line": 28,
           "inlined_chain": [
@@ -29485,7 +29485,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:-:1:-:1"
           },
-          "cls": "TC/MMA",
+          "cls": "TMEM",
           "src_file": "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py",
           "src_line": 28,
           "inlined_chain": [
@@ -31438,7 +31438,7 @@
             ],
             "ctrl_str": "06:-:1:Y:0"
           },
-          "cls": "CTRL",
+          "cls": "REG",
           "src_file": "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py",
           "src_line": 10,
           "inlined_chain": [
@@ -33508,7 +33508,7 @@
             ],
             "ctrl_str": "04:-:1:Y:0"
           },
-          "cls": "CTRL",
+          "cls": "REG",
           "src_file": "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py",
           "src_line": 10,
           "inlined_chain": [
@@ -34778,7 +34778,7 @@
             "wait_barriers": [],
             "ctrl_str": "--:3:-:-:1"
           },
-          "cls": "SYNC",
+          "cls": "TMEM",
           "src_file": "/workspace/claudebolt/claudebolt/examples/triton_tileir_matmul.py",
           "src_line": 10,
           "inlined_chain": [
@@ -37532,15 +37532,17 @@
         "yield_pct": 20.21,
         "class_counts": {
           "MOV/LDC": 90,
-          "CTRL": 68,
+          "CTRL": 63,
           "IALU": 619,
-          "SYNC": 92,
+          "SYNC": 89,
           "NOP": 16,
+          "TMEM": 7,
           "SMEM": 49,
+          "REG": 5,
           "FALU": 29,
           "SFU": 1,
           "GMEM": 64,
-          "TC/MMA": 6
+          "TC/MMA": 2
         },
         "barrier_counts": {
           "wr": {
