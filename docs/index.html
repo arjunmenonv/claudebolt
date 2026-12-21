@@ -678,12 +678,8 @@ async function renderDiff(){
   if (idx < 0){ $("diff").innerHTML = '<div class="empty">no pass selected</div>'; return; }
   const cur = M.passes[idx], prev = idx > 0 ? M.passes[idx-1] : null;
   $("passTitle").textContent = `${String(cur.order).padStart(3,'0')} · ${cur.pass_name}`;
-  const tv = M.tileiras_verification;
-  const tvBadge = tv && tv.available != null
-    ? ` <span class="badge ${tv.ratio >= 0.9 ? 'chg' : ''}" title="${esc(tv.note||'')}">tileiras-debug match ${Math.round((tv.ratio||0)*100)}%</span>`
-    : "";
-  $("passMeta").innerHTML =
-    esc(`${cur.level}${cur.scope ? ' · ' + cur.scope : ''} · ${cur.changed ? 'changed' : 'unchanged'}`) + tvBadge;
+  $("passMeta").textContent =
+    `${cur.level}${cur.scope ? ' · ' + cur.scope : ''} · ${cur.changed ? 'changed' : 'unchanged'}`;
   const token = ++diffToken;
   if (M.lazy) $("diff").innerHTML = '<div class="empty">loading…</div>';
   const [prevText, curText] = await Promise.all([
@@ -3001,8 +2997,6 @@ async function buildModelFromStore(store, fileList, runName){
     passes_txt: await tryText("COMPILER_PASSES.txt"),
     compile_log: await tryText("compile_log.txt"),
     flags: meta.flags || {},
-    tileiras_verification: meta.tileiras_verification || null,
-    tileiras_debug_available: Boolean(meta.tileiras_debug_available),
     tool_versions: meta.tool_versions || {},
   };
 }

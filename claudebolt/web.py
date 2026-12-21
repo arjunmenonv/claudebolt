@@ -359,8 +359,6 @@ async function buildModelFromStore(store, fileList, runName){
     passes_txt: await tryText("COMPILER_PASSES.txt"),
     compile_log: await tryText("compile_log.txt"),
     flags: meta.flags || {},
-    tileiras_verification: meta.tileiras_verification || null,
-    tileiras_debug_available: Boolean(meta.tileiras_debug_available),
     tool_versions: meta.tool_versions || {},
   };
 }

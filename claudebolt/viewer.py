@@ -336,8 +336,6 @@ def build_model(run_dir: Path, embed_budget: int = DEFAULT_EMBED_BUDGET) -> dict
         "passes_txt": passes_txt,
         "compile_log": log,
         "flags": meta.get("flags", {}),
-        "tileiras_verification": meta.get("tileiras_verification"),
-        "tileiras_debug_available": bool(meta.get("tileiras_debug_available", False)),
         "tool_versions": meta.get("tool_versions", {}),
     }
 
@@ -953,12 +951,8 @@ async function renderDiff(){
   if (idx < 0){ $("diff").innerHTML = '<div class="empty">no pass selected</div>'; return; }
   const cur = M.passes[idx], prev = idx > 0 ? M.passes[idx-1] : null;
   $("passTitle").textContent = `${String(cur.order).padStart(3,'0')} · ${cur.pass_name}`;
-  const tv = M.tileiras_verification;
-  const tvBadge = tv && tv.available != null
-    ? ` <span class="badge ${tv.ratio >= 0.9 ? 'chg' : ''}" title="${esc(tv.note||'')}">tileiras-debug match ${Math.round((tv.ratio||0)*100)}%</span>`
-    : "";
-  $("passMeta").innerHTML =
-    esc(`${cur.level}${cur.scope ? ' · ' + cur.scope : ''} · ${cur.changed ? 'changed' : 'unchanged'}`) + tvBadge;
+  $("passMeta").textContent =
+    `${cur.level}${cur.scope ? ' · ' + cur.scope : ''} · ${cur.changed ? 'changed' : 'unchanged'}`;
   const token = ++diffToken;
   if (M.lazy) $("diff").innerHTML = '<div class="empty">loading…</div>';
   const [prevText, curText] = await Promise.all([

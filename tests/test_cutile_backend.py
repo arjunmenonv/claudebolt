@@ -287,8 +287,6 @@ def test_collect_mocked_end_to_end(tmp_path):
         patch.object(nvidia_tools, "analyze_cubin", side_effect=_fake_analyze_cubin) as m_ana,
         patch.object(nvidia_tools, "find_nvidia_tool", return_value="/usr/local/cuda/bin/tileiras"),
         patch.object(nvidia_tools, "tool_version", return_value="13.5"),
-        patch.object(nvidia_tools, "find_debug_tileiras", return_value="/usr/local/bin/tileiras-debug"),
-        patch.object(nvidia_tools, "run_debug_tileiras") as m_dbg,
     ):
         dumps = backend.collect(Opts(source=script, arch="sm_100a"))
 
@@ -305,7 +303,6 @@ def test_collect_mocked_end_to_end(tmp_path):
     assert dumps.sass["available"] is True
     assert dumps.resources["kernels"][0]["regs"] == 16
     assert dumps.meta["arch"] == "sm_100"  # normalized from sm_100a
-    assert dumps.meta["tileiras_debug_available"] is True
 
     # Prod tileiras called with lineinfo=True
     assert m_rem.call_count == 1
@@ -313,80 +310,11 @@ def test_collect_mocked_end_to_end(tmp_path):
     # analyze_cubin received source_regions from script
     regions = m_ana.call_args.kwargs["source_regions"]
     assert regions and regions[0]["name"] == "mainloop"
-    # Debug tileiras MUST NOT run unless opted in
-    assert m_dbg.call_count == 0
 
     entries = parse_passes.parse_dump(dumps.raw_pass_dump, fmt="mixed")
     classify_levels(entries)
     assert [e.level for e in entries] == ["cutile", "cutile", "tileir"]
     assert any(e.name == "LowerToTileIR" for e in entries)
-
-
-def test_collect_mocked_debug_tileiras_opt_in(tmp_path):
-    script = tmp_path / "kernel.py"
-    script.write_text("print('hi')\n")
-    backend = CuTileBackend()
-
-    fake_dbg = {
-        "available": True,
-        "raw_dump": FAKE_DEBUG_LLVM_DUMP,
-        "debug_version": "13.2",
-        "scope": "host_callback_llvm",
-        "verification": {"available": True, "ratio": 0.95},
-    }
-
-    with (
-        patch("claudebolt.backends.cutile.subprocess.run", side_effect=_fake_subprocess_run),
-        patch.object(nvidia_tools, "run_tileiras_remarks", side_effect=_fake_run_tileiras_remarks),
-        patch.object(nvidia_tools, "analyze_cubin", side_effect=_fake_analyze_cubin),
-        patch.object(nvidia_tools, "find_nvidia_tool", return_value="/usr/local/cuda/bin/tileiras"),
-        patch.object(nvidia_tools, "tool_version", return_value="13.5"),
-        patch.object(nvidia_tools, "find_debug_tileiras", return_value="/usr/local/bin/tileiras-debug"),
-        patch.object(nvidia_tools, "run_debug_tileiras", return_value=fake_dbg) as m_dbg,
-    ):
-        dumps = backend.collect(
-            Opts(source=script, arch="sm_100", backend_options={"debug_tileiras": True})
-        )
-
-    assert m_dbg.call_count == 1
-    assert dumps.meta["tileiras_debug_scope"] == "host_callback_llvm"
-    assert dumps.meta["tileiras_verification"]["ratio"] == 0.95
-    assert "scope=host_callback_llvm" in dumps.compile_log
-
-    entries = parse_passes.parse_dump(dumps.raw_pass_dump, fmt="mixed")
-    classify_levels(entries)
-    assert [e.level for e in entries] == ["cutile", "cutile", "tileir", "llvm"]
-
-
-def test_collect_mocked_debug_tileiras_env_var_and_nonfatal_failure(tmp_path, monkeypatch):
-    monkeypatch.setenv("CLAUDEBOLT_ENABLE_DEBUG_TILEIRAS", "1")
-    script = tmp_path / "kernel.py"
-    script.write_text("print('hi')\n")
-    backend = CuTileBackend()
-
-    fake_dbg = {
-        "available": False,
-        "reason": "debug tileiras (13.2) exited 2: invalid GPU architecture",
-        "debug_version": "13.2",
-    }
-
-    with (
-        patch("claudebolt.backends.cutile.subprocess.run", side_effect=_fake_subprocess_run),
-        patch.object(nvidia_tools, "run_tileiras_remarks", side_effect=_fake_run_tileiras_remarks),
-        patch.object(nvidia_tools, "analyze_cubin", side_effect=_fake_analyze_cubin),
-        patch.object(nvidia_tools, "find_nvidia_tool", return_value="/usr/local/cuda/bin/tileiras"),
-        patch.object(nvidia_tools, "tool_version", return_value="13.5"),
-        patch.object(nvidia_tools, "find_debug_tileiras", return_value="/usr/local/bin/tileiras-debug"),
-        patch.object(nvidia_tools, "run_debug_tileiras", return_value=fake_dbg) as m_dbg,
-    ):
-        dumps = backend.collect(Opts(source=script))
-
-    assert m_dbg.call_count == 1
-    assert dumps.meta["tileiras_verification"]["available"] is False
-    assert dumps.meta["tileiras_debug_scope"] == "host_callback_llvm"
-    assert "scope=host_callback_llvm" in dumps.compile_log
-    assert "invalid GPU architecture" in dumps.compile_log
-    assert dumps.sass["available"] is True
 
 
 def test_collect_mocked_missing_source_and_nonzero_exit(tmp_path):
@@ -426,8 +354,6 @@ def test_collect_real_cutile_vector_add_offline(tmp_path):
     assert dumps.sass is not None and dumps.sass.get("available") is True
     assert dumps.resources.get("kernels")
     assert "LowerToTileIR (lower-to-tileir)" in dumps.raw_pass_dump
-    assert "tileiras_debug_available" in dumps.meta
-    assert "tileiras_verification" not in dumps.meta  # opt-in only
 
     entries = parse_passes.parse_dump(dumps.raw_pass_dump, fmt="mixed")
     classify_levels(entries)

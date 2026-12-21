@@ -16,12 +16,6 @@ binary via :func:`nvidia_tools.run_tileiras_remarks` so we always obtain:
 * an authoritative ``.cubin`` built with ``--lineinfo`` (even if the user
   script did not request line info), and
 * structured YAML optimization remarks (``--remarks=all``).
-
-Optionally, when the caller sets ``backend_options["debug_tileiras"]`` (or
-``CLAUDEBOLT_ENABLE_DEBUG_TILEIRAS=1``), an older ``tileiras`` binary that
-supports ``--print-before-all`` is also invoked non-fatally.  Because that
-flag dumps the **host-side callback LLVM module** rather than the GPU device
-pipeline, it is strictly opt-in and tagged with ``scope="host_callback_llvm"``.
 """
 
 from __future__ import annotations
@@ -516,9 +510,6 @@ class CuTileBackend(Backend):
         if tileiras_exe:
             tool_versions["tileiras"] = nvidia_tools.tool_version(tileiras_exe)
 
-        debug_exe = nvidia_tools.find_debug_tileiras(
-            opts.backend_options.get("debug_tileiras_path")
-        )
         meta: dict[str, Any] = {
             "source": str(script),
             "base_dir": str(script.parent),
@@ -528,7 +519,6 @@ class CuTileBackend(Backend):
             "exit_status": proc.returncode,
             "tileir_file": str(kernel.tileir_path) if kernel.tileir_path else "",
             "bytecode_file": str(kernel.bytecode_path) if kernel.bytecode_path else "",
-            "tileiras_debug_available": bool(debug_exe),
         }
 
         if kernel.bytecode_path is not None and kernel.bytecode_path.is_file():
@@ -568,48 +558,6 @@ class CuTileBackend(Backend):
                     {"kind": "no_metadata", "kernel": kernel.name, "text": reason}
                 )
                 meta["tileiras_error"] = reason
-
-            # Opt-in dual-tileiras host-callback LLVM pass dump + SASS parity check.
-            enable_debug = (
-                bool(opts.backend_options.get("debug_tileiras"))
-                or os.environ.get("CLAUDEBOLT_ENABLE_DEBUG_TILEIRAS") == "1"
-            )
-            if enable_debug and prod_cubin.is_file():
-                dbg = nvidia_tools.run_debug_tileiras(
-                    kernel.bytecode_path,
-                    arch,
-                    prod_cubin,
-                    debug_tileiras=debug_exe,
-                    timeout=opts.timeout,
-                )
-                scope = dbg.get("scope", "host_callback_llvm")
-                meta["tileiras_debug_scope"] = scope
-                if dbg.get("debug_version"):
-                    meta["tileiras_debug_version"] = dbg["debug_version"]
-                if dbg.get("available"):
-                    verif = dbg.get("verification") or {}
-                    meta["tileiras_verification"] = verif
-                    log += (
-                        "\n--- tileiras (debug, scope="
-                        f"{scope}) ---\n"
-                        f"# version: {dbg.get('debug_version', '')}\n"
-                        f"# sass_ratio: {verif.get('ratio')}\n"
-                    )
-                    if opts.run_passes and dbg.get("raw_dump"):
-                        sep = "\n" if raw_pass_dump and not raw_pass_dump.endswith("\n") else ""
-                        raw_pass_dump = f"{raw_pass_dump}{sep}{dbg['raw_dump'].rstrip()}\n"
-                else:
-                    reason = dbg.get("reason", "debug tileiras unavailable")
-                    meta["tileiras_verification"] = dbg.get("verification") or {
-                        "available": False,
-                        "reason": reason,
-                        "scope": scope,
-                    }
-                    log += (
-                        "\n--- tileiras (debug, scope="
-                        f"{scope}) ---\n"
-                        f"warning: {reason}\n"
-                    )
         else:
             log += "\nwarning: no .tileirbc file found; skipped prod tileiras compilation\n"
 

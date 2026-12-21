@@ -560,27 +560,6 @@ class TritonTileIrBackend(TritonBackend):
                 if tool_versions:
                     dumps.meta.setdefault("tool_versions", {}).update(tool_versions)
 
-            dbg_opt = opts.backend_options.get("debug_tileiras")
-            if dbg_opt and prod_cubin is not None and prod_cubin.is_file():
-                dbg_exe = (
-                    dbg_opt
-                    if isinstance(dbg_opt, str)
-                    else opts.backend_options.get("debug_tileiras_path")
-                )
-                dbg = nvidia_tools.run_debug_tileiras(
-                    kernel.bytecode_path,
-                    arch=tileiras_arch,
-                    prod_cubin=prod_cubin,
-                    debug_tileiras=dbg_exe,
-                    min_match=float(
-                        opts.backend_options.get("debug_tileiras_min_match", 0.0) or 0.0
-                    ),
-                    timeout=opts.timeout,
-                )
-                dumps.meta["tileiras_verification"] = {
-                    k: v for k, v in dbg.items() if k != "raw_dump"
-                }
-
         dumps.remarks = remarks
         return dumps
 

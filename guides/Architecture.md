@@ -45,7 +45,7 @@ collect.run(backend, opts)
 | `claudebolt/backends/triton.py` | Subprocess Triton runner (AMD GCN, NVIDIA cubin/SASS, and `TritonTileIrBackend`) |
 | `claudebolt/backends/cutile.py` | Subprocess `cuda.tile` runner capturing 11 cuTile passes + TileIR + `tileiras` |
 | `claudebolt/backends/cute_dsl.py` | Subprocess `cutlass.cute` runner with clone-based stepped MLIR `PassManager` |
-| `claudebolt/backends/nvidia_tools.py` | Shared vendor-tool runner (`nvdisasm` × 4, `cuobjdump -res-usage`, `tileiras --remarks=all`, opt-in `--debug-tileiras`) |
+| `claudebolt/backends/nvidia_tools.py` | Shared vendor-tool runner (`nvdisasm` × 4, `cuobjdump -res-usage`, `tileiras --remarks=all`) |
 | `claudebolt/parse_passes.py` | Splits `llvm`, `mlir`, and `mixed` pass dumps into `NNN_<level>_<pass>.<ext>` |
 | `claudebolt/pipeline.py` | Classifies passes into phases (`frontend`, `middle`, `target-ir`, `isel`, `codegen`, etc.) |
 | `claudebolt/debuginfo.py` | Canonicalizes paths, parses `# CLAUDEBOLT-BEGIN/-END` markers, `.loc`/`#loc`/`-gi`, builds 3-pane `correlation.json` |
@@ -78,7 +78,7 @@ collect.run(backend, opts)
 
 | File | AMD (`hip`, `triton`) | NVIDIA (`cutile`, `cute`, `triton-tileir`, `triton`) |
 |---|---|---|
-| `run.json` | Backend, kernel, `ir_levels`, `meta` | Same + `tool_versions`, `tileiras_debug_available` |
+| `run.json` | Backend, kernel, `ir_levels`, `meta` | Same + `tool_versions` |
 | `COMPILER_PASSES.txt` | Full ordered pass list | Full ordered pass list |
 | `NNN_<level>_<pass>.<ext>` | Saved hardware-phase pass bodies | Saved dialect/IR pass bodies |
 | `stage_final.*` | `.ll`, `.s`, `.disasm`, `.mca` | `.cutile`/`.cute`/`.ttir`, `.tileir`, `.ptx`, `.sass` |

@@ -112,7 +112,6 @@ serving `docs/` run anywhere with Python 3.11+.
 | `cutile` | `./cuda.sh` (`torch-ngc2611`) | `cuda-tile`, `tileiras`, `nvdisasm`, `cuobjdump`, `ptxas` | **No** (offline cubin) | Backend unavailable |
 | `cute` | `./cuda.sh` (`torch-ngc2611`) | `nvidia-cutlass-dsl`, `nvdisasm`, `cuobjdump`, `ptxas` | **No** (offline cubin) | Backend unavailable |
 | `triton-tileir` | `./cuda.sh` (`torch-ngc2611`) | `$CLAUDEBOLT_TRITON_PYTHON` (`/usr/local/bin/python-triton-tileir`), `ENABLE_TILE=1`, `tileiras`, `nvdisasm`, `cuobjdump` | **No** (offline cubin) | Backend unavailable |
-| Opt-in `--debug-tileiras` | `./cuda.sh` | Older `tileiras` (`13.1`/`13.2`, e.g. `/usr/local/bin/tileiras-debug`) | No | Non-fatal; skipped if absent (see caveat in §3.4) |
 | Viewer / Web / Audit | Host (`python3` >= 3.11) | Python stdlib only (`node` optional for JS syntax check) | No | Works anywhere |
 
 > **Container wrapper note (`dev.sh`, `triton.sh`, `cuda.sh`):** All three
@@ -152,7 +151,7 @@ flowchart TD
 
   subgraph CUT["cutile (cutile.py)"]
     CT1["Subprocess shim (build_shim_source)\nhooks 11 _transform_ir passes + LowerToTileIR"]
-    CT2["tileiras --lineinfo\n--remarks=all --remark-format=yaml\n(opt-in --debug-tileiras)"]
+    CT2["tileiras --lineinfo\n--remarks=all --remark-format=yaml"]
     CT1 --> CT2
   end
 
@@ -194,7 +193,7 @@ flowchart TD
 ### 3.3 `cutile` — `claudebolt/backends/cutile.py` (638L)
 - Uses a subprocess shim (`build_shim_source()`) to intercept `cuda.tile`'s 11 `_transform_ir` passes plus `LowerToTileIR`, capturing the `.cutile` and `.mlir` IR stages plus the TileIR bytecode without modifying user source.
 - Invokes production `tileiras --lineinfo --remarks=all --remark-format=yaml` to compile the cubin offline and capture `remarks.json` (TMA load/store, TensorCore selection, missed optimizations).
-- **Important empirical caveat (`--debug-tileiras`):** CUDA 13.5 `tileiras` removed `--print-before-all` from its CLI parser while adding `--remarks=all`. Older PyPI wheels (`13.1`/`13.2`, e.g. `/usr/local/bin/tileiras-debug`) still accept `--print-before-all`, **but empirically emit only the host-side callback LLVM module** (`@__CUDA_TILEIR_FUNC_ON_ARGUMENTS_CHANGE`), *not* the GPU device lowering pipeline. `--debug-tileiras` is therefore strictly opt-in, non-fatal, and surfaced honestly with a `tileiras_verification` match ratio badge.
+- **Why there is only a single `tileiras` binary:** Earlier probing of `nvidia-cuda-tileiras` `13.4.92` down to `13.1.80` showed that `13.3`–`13.5` do not support `--print-before-all` (`13.3.36` gives a silent `rc=1` matching any unknown flag), `mlir-print-ir-*` strings in the binary are unwired to the CLI, and `13.1`/`13.2` emit only the host-side callback LLVM module (`@__CUDA_TILEIR_FUNC_ON_ARGUMENTS_CHANGE`), not GPU device IR. The older `tileiras-debug` binary and dual-binary code path were therefore removed in favor of `stage_final.tileir`, production `tileiras 13.5 --remarks=all`, and `nvdisasm`/`cuobjdump` SASS analysis.
 
 ### 3.4 `cute` — `claudebolt/backends/cute_dsl.py` (646L)
 - Release `nvidia-cutlass-dsl` wheels suppress C++ `PassManager.enable_ir_printing()` output.
@@ -210,7 +209,7 @@ flowchart TD
   3. `nvdisasm -c -bbcfg -poff <cubin>` → basic-block CFG DOT graph (`blocks`, `edges`, `is_backedge`).
   4. `nvdisasm --emit-json --annotate <cubin>` → independent opcode counts for cross-checking (`audit_run.py`).
   5. `cuobjdump -res-usage <cubin>` → hardware register allocation, shared/stack/local/const0 bytes, spill counts, barriers.
-- Also exposes `run_tileiras_remarks()` and `verify_tileiras_sass()` (opcode-count parity check for `--debug-tileiras`).
+- Also exposes `run_tileiras_remarks()` (production `tileiras --remarks=all --remark-format=yaml`).
 
 ---
 
@@ -294,7 +293,7 @@ flowchart TD
 
 | File | Produced By | Purpose |
 |---|---|---|
-| `run.json` | `collect.py` | Backend name, kernel name, `ir_levels`, `stages`, `meta` (`tool_versions`, `tileiras_verification`) |
+| `run.json` | `collect.py` | Backend name, kernel name, `ir_levels`, `stages`, `meta` (`tool_versions`) |
 | `COMPILER_PASSES.txt` | `parse_passes.py` | Complete ordered pass table (including skipped middle-end passes) |
 | `NNN_<level>_<pass>.<ext>` | `parse_passes.py` | Saved IR pass bodies with `// Key: value` headers |
 | `stage_final.*` | Backend | Final artifacts (AMD: `.ll`, `.s`, `.disasm`, `.mca`; NVIDIA: `.cutile`/`.cute`/`.ttir`, `.tileir`, `.ptx`, `.sass`) |
@@ -403,8 +402,8 @@ Pure-stdlib auditor run with `--strict` on real compiled runs (catches silent pa
 | 2 | `claudebolt/sass.py` | 1482L | `decode_control_word()` matches Triton MIT `parseCtrl`; `lo64`/`hi64` stay hex strings; `scope_regions()` exact BB coverage sum |
 | 3 | `claudebolt/resources.py` | 932L | `NvHwLimits` table values; `vendor` split leaves AMD `HwLimits` & output untouched |
 | 4 | `claudebolt/debuginfo.py` | 1094L | `parse_source_regions()` markers; `#cuda_tile.di_loc` & `#loc` handling; empty `"regions"` omitted in `SourceIndex.to_dict()` |
-| 5 | `claudebolt/backends/nvidia_tools.py` | 411L | Separate `nvdisasm` calls (`-plr` ignores `-gi`/`-gp`); `verify_tileiras_sass()` reads `emit-json` opcodes |
-| 6 | `claudebolt/backends/cutile.py`, `cute_dsl.py`, `triton.py` | 638L / 646L / 590L | Subprocess isolation; `cute_dsl` clones `ir.Module` and runs untouched `orig_compile`; `cutile` keeps `--debug-tileiras` opt-in & non-fatal |
+| 5 | `claudebolt/backends/nvidia_tools.py` | 240L | Separate `nvdisasm` calls (`-plr` ignores `-gi`/`-gp`); `run_tileiras_remarks()` |
+| 6 | `claudebolt/backends/cutile.py`, `cute_dsl.py`, `triton.py` | 585L / 646L / 565L | Subprocess isolation; `cute_dsl` clones `ir.Module` and runs untouched `orig_compile`; single prod `tileiras` binary |
 | 7 | `claudebolt/viewer.py` | 3178L | `ArtifactStore` & `bootViewer` state reset; XSS escaping via `esc()` + `_json_for_script()`; zero `"cdn"` / external URLs; exact 2 `</script>` tags |
 | 8 | `claudebolt/web.py` | 616L | `collect_portable_files()` excludes `raw_pass_dump.txt` / binaries; `openZipStore()` EOCD/CD/LFH bounds and `DecompressionStream('deflate-raw')` |
 | 9 | `scripts/audit_run.py` | 244L | All 7 cross-tool checks; `--strict` exit code |

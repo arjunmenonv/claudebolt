@@ -434,7 +434,7 @@ def test_nvidia_model_inlines_small_sass_and_remarks(tmp_path):
         "backend": "cutile",
         "kernel_name": "k_gemm",
         "ir_levels": ["cutile", "tileir"],
-        "meta": {"tileiras_debug_available": False},
+        "meta": {},
     }))
     sass_payload = {
         "available": True,

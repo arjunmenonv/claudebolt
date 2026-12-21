@@ -76,12 +76,18 @@ In the **SASS Control** tab, selecting a region offers:
    - `nvdisasm -c -bbcfg -poff <cubin>`
    - `nvdisasm --emit-json --annotate <cubin>`
    plus `cuobjdump -res-usage <cubin>`.
-3. **`--debug-tileiras` caveat**: CUDA 13.5 `tileiras` removed
-   `--print-before-all` and added `--remarks=all --remark-format=yaml`.
-   Older `tileiras` (`13.1`/`13.2`) wheels still accept `--print-before-all`,
-   but empirically dump **only the host-side callback LLVM module**
-   (`@__CUDA_TILEIR_FUNC_ON_ARGUMENTS_CHANGE`), not the GPU device lowering
-   pipeline. `--debug-tileiras` is therefore strictly opt-in and non-fatal.
+3. **Why `claudebolt` uses only the single production `tileiras` binary**:
+   we probed `nvidia-cuda-tileiras` `13.4.92` down to `13.1.80` on matching
+   bytecode and removed the older `tileiras-debug` binary and flag:
+   - `13.5.37`, `13.4.92`, `13.4.59`: reject `--print-before-all` as an unknown flag.
+   - `13.3.36`: silent `rc=1` with 0 bytes (same as any unknown flag).
+   - `13.2.86`, `13.1.80`: dump only the **host-side callback LLVM module** (`@__CUDA_TILEIR_FUNC_ON_ARGUMENTS_CHANGE`), *not* GPU device IR (`nv_tileaa`/`nv_tileas`/`nvptx64`).
+   - `mlir-print-ir-*`, `mlir-timing`, `mlir-disable-threading`, and `pass-pipeline` strings exist in the binary but are unwired to the CLI; the only `TILEIR_*` env vars (`TILEIR_PREFER_TMA_FOR_LOAD_STORE`, `TILEIR_DELAY_TMA_STORE_WAIT`, `TILEIR_DELAY_LDGSTS_LOAD_WAIT`) do not print IR.
+
+   Supported TileIR workflow:
+   - **`stage_final.tileir`** (+ 11 cuTile or TTIR/TileIR passes before `tileiras`)
+   - **`remarks.json`** from production `tileiras --remarks=all --remark-format=yaml`
+   - **Full SASS analysis** from `nvdisasm` / `cuobjdump` (`sass.json`, `resources.json`, `correlation.json`)
 4. **Verification**: always audit real runs with:
    ```bash
    python3 scripts/audit_run.py --strict artifacts/<run>

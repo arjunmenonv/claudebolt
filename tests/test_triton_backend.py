@@ -554,16 +554,6 @@ def test_tileir_backend_runs_remarks_and_debug_verification(tmp_path, monkeypatc
         "run_tileiras_remarks",
         lambda *a, **kw: (0, [{"pass": "sched", "type": "Passed"}], "$ tileiras ...", ""),
     )
-    monkeypatch.setattr(
-        nvidia_tools,
-        "run_debug_tileiras",
-        lambda *a, **kw: {
-            "available": True,
-            "raw_dump": "HUGE DUMP",
-            "scope": "host_callback_llvm",
-            "verification": {"available": True, "ratio": 0.99},
-        },
-    )
 
     k = CachedKernel(
         name="k",
@@ -573,12 +563,10 @@ def test_tileir_backend_runs_remarks_and_debug_verification(tmp_path, monkeypatc
         bytecode_path=bc,
     )
     proc = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
-    opts = Opts(source=script, arch="sm_100a", backend_options={"debug_tileiras": True})
+    opts = Opts(source=script, arch="sm_100a")
     dumps = TritonTileIrBackend()._build_dumps(k, [k], proc, "log\n", opts, script)
     assert dumps.backend == "triton-tileir"
     assert dumps.ir_levels == ["ttir", "tileir"]
     assert dumps.stages["tileir"] == "cuda_tile.module @m {}"
     assert dumps.stages["sass"] == "/*0000*/ NOP ;"
     assert dumps.remarks == [{"pass": "sched", "type": "Passed"}]
-    assert dumps.meta["tileiras_verification"]["available"] is True
-    assert "raw_dump" not in dumps.meta["tileiras_verification"]

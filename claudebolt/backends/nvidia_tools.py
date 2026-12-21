@@ -12,7 +12,6 @@ separate subprocesses and joins them by `(function, pc)` inside `sass.py`.
 
 from __future__ import annotations
 
-import difflib
 import os
 import re
 import shutil
@@ -27,11 +26,6 @@ from .. import sass as sass_mod
 _CUDA_SEARCH_DIRS = (
     "/usr/local/cuda/bin",
     "/usr/local/bin",
-)
-
-_DEBUG_TILEIRAS_PATHS = (
-    "/usr/local/bin/tileiras-debug",
-    "/opt/tileiras-debug/nvidia/cu13/bin/tileiras",
 )
 
 _CUDA_VERSION_RE = re.compile(r"release\s+(\d+\.\d+(?:,\s*V[\d.]+)?)", re.I)
@@ -213,80 +207,6 @@ def analyze_cubin(
     return stages, res_dict, sass_artifact, tool_versions
 
 
-def find_debug_tileiras(explicit: str | None = None) -> str | None:
-    """Locate an older `tileiras` binary supporting `--print-before-all`."""
-    for cand in (explicit, os.environ.get("CLAUDEBOLT_DEBUG_TILEIRAS"), *_DEBUG_TILEIRAS_PATHS):
-        if cand and Path(cand).is_file() and os.access(cand, os.X_OK):
-            return str(cand)
-    return shutil.which("tileiras-debug")
-
-
-def verify_tileiras_sass(
-    prod_cubin: Path | str,
-    debug_cubin: Path | str,
-    prod_version: str = "",
-    debug_version: str = "",
-    timeout: int = 60,
-) -> dict[str, Any]:
-    """Compare opcode sequences emitted by prod vs debug `tileiras` via `nvdisasm --emit-json`."""
-    nvdisasm = find_nvidia_tool("nvdisasm")
-    if not nvdisasm:
-        return {"available": False, "reason": "nvdisasm not found for SASS comparison"}
-    rc_p, out_p, err_p = _run_tool([nvdisasm, "--emit-json", str(prod_cubin)], timeout=timeout)
-    rc_d, out_d, err_d = _run_tool([nvdisasm, "--emit-json", str(debug_cubin)], timeout=timeout)
-    if rc_p != 0 or rc_d != 0:
-        return {
-            "available": False,
-            "reason": f"nvdisasm --emit-json failed (prod rc={rc_p}, debug rc={rc_d})",
-            "detail": (err_p or err_d)[:300],
-        }
-    import json
-
-    def _opcodes(text: str) -> dict[str, list[str]]:
-        try:
-            data = json.loads(text)
-        except json.JSONDecodeError:
-            return {}
-        funcs = data[1] if isinstance(data, list) and len(data) > 1 and isinstance(data[1], list) else []
-        out: dict[str, list[str]] = {}
-        for fn in funcs:
-            if not isinstance(fn, dict):
-                continue
-            name = fn.get("function-name") or fn.get("name") or ""
-            insns = fn.get("sass-instructions") or []
-            if name:
-                out[name] = [str(i.get("opcode", "")) for i in insns if isinstance(i, dict)]
-        return out
-
-    p_ops = _opcodes(out_p)
-    d_ops = _opcodes(out_d)
-    # Flatten or match by first shared kernel name
-    common = [k for k in p_ops if k in d_ops]
-    if common:
-        seq_p = [op for k in common for op in p_ops[k]]
-        seq_d = [op for k in common for op in d_ops[k]]
-    else:
-        seq_p = [op for seq in p_ops.values() for op in seq]
-        seq_d = [op for seq in d_ops.values() for op in seq]
-    if not seq_p and not seq_d:
-        return {"available": False, "reason": "no SASS instructions found in cubins"}
-    ratio = difflib.SequenceMatcher(None, seq_p, seq_d, autojunk=False).ratio()
-    return {
-        "available": True,
-        "ratio": round(ratio, 4),
-        "prod_instrs": len(seq_p),
-        "debug_instrs": len(seq_d),
-        "prod_version": prod_version or tool_version(find_nvidia_tool("tileiras")),
-        "debug_version": debug_version,
-        "note": (
-            "Opcode-sequence similarity between prod tileiras cubin and "
-            "debug tileiras cubin (via nvdisasm --emit-json). Note: older "
-            "tileiras --print-before-all dumps the host-side callback LLVM "
-            "module, not the GPU device pipeline."
-        ),
-    }
-
-
 def run_tileiras_remarks(
     bytecode_path: Path | str,
     arch: str,
@@ -324,63 +244,6 @@ def run_tileiras_remarks(
         if err.strip():
             log_parts.append(err.strip())
         return rc, remarks, "\n".join(log_parts), ""
-
-
-def run_debug_tileiras(
-    bc_path: Path | str,
-    arch: str,
-    prod_cubin: Path | str,
-    *,
-    debug_tileiras: str | None = None,
-    min_match: float = 0.0,
-    timeout: int = 180,
-) -> dict[str, Any]:
-    """Run older `tileiras` with `--print-before-all` and verify SASS parity vs prod.
-
-    Always non-fatal: returns ``{"available": False, "reason": ...}`` on any failure.
-    Note: Empirically verified on `nvidia-cuda-tileiras` 13.1/13.2 that
-    `--print-before-all` dumps the **host-side callback LLVM module**
-    (`@__CUDA_TILEIR_FUNC_ON_ARGUMENTS_CHANGE`), not the GPU device pipeline.
-    """
-    exe = find_debug_tileiras(debug_tileiras)
-    if not exe:
-        return {"available": False, "reason": "no debug tileiras binary found"}
-    dver = tool_version(exe)
-    with tempfile.TemporaryDirectory(prefix="claudebolt-dtile-") as td:
-        dbg_cubin = Path(td) / "debug.cubin"
-        cmd = [exe, f"--gpu-name={arch}", "--print-before-all", str(bc_path), "-o", str(dbg_cubin)]
-        rc, out, err = _run_tool(cmd, timeout=timeout)
-        combo = (err or "") + ("\n" + out if out and "IR Dump" in out else "")
-        if rc != 0:
-            first_err = (err or out).strip().splitlines()[:3]
-            return {
-                "available": False,
-                "reason": f"debug tileiras ({dver}) exited {rc}: {' | '.join(first_err)[:220]}",
-                "debug_version": dver,
-            }
-        if "IR Dump" not in combo:
-            return {
-                "available": False,
-                "reason": f"debug tileiras ({dver}) produced no IR Dump markers",
-                "debug_version": dver,
-            }
-        verif = verify_tileiras_sass(prod_cubin, dbg_cubin, debug_version=dver)
-        if min_match > 0.0 and verif.get("available") and verif["ratio"] < min_match:
-            return {
-                "available": False,
-                "reason": (
-                    f"debug tileiras SASS match {verif['ratio']:.1%} < threshold {min_match:.1%}"
-                ),
-                "verification": verif,
-                "debug_version": dver,
-            }
-        return {
-            "available": True,
-            "raw_dump": combo,
-            "debug_version": dver,
-            "scope": "host_callback_llvm",
-            "verification": verif,
-        }
 
 
 def normalize_tileiras_arch(arch: str | None) -> str:

@@ -65,9 +65,9 @@ for k in range(num_k):
 
 Lines propagate via compiler debug info (`#loc` → `.loc` → `nvdisasm -gi` inline stacks) into `sass.json`. In the **SASS Control** tab, picking a region offers both **Enclosing BB(s)** (every `nvdisasm -bbcfg` basic block containing an attributed PC, with exact `attr / total (line-0, other)` coverage) and **Attributed only**.
 
-### Caveat on `--debug-tileiras`
+### Note on `tileiras --print-before-all`
 
-Production CUDA 13.5 `tileiras` removed `--print-before-all` and added `--remarks=all --remark-format=yaml` (captured automatically into `remarks.json`). Passing `--debug-tileiras /usr/local/bin/tileiras-debug` is strictly opt-in and non-fatal: empirically, older `tileiras` (`13.1`/`13.2`) `--print-before-all` dumps only the **host-side callback LLVM module** (`@__CUDA_TILEIR_FUNC_ON_ARGUMENTS_CHANGE`), **not** the GPU device lowering pipeline.
+Production CUDA 13.5 `tileiras` removed `--print-before-all` and added `--remarks=all --remark-format=yaml` (captured automatically into `remarks.json`). We tested `13.4` down to `13.1` and removed the older `tileiras` dependency so `claudebolt` relies on a single `tileiras` binary: `13.3`–`13.5` do not support `--print-before-all`, `--mlir-print-ir-*` is not wired to the CLI in any release, and `13.1`/`13.2` dump only the **host-side callback LLVM module** (`@__CUDA_TILEIR_FUNC_ON_ARGUMENTS_CHANGE`), **not** the GPU device lowering pipeline (`nv_tileaa` / `nv_tileas` / `nvptx64`). The supported workflow uses `stage_final.tileir`, `--remarks=all` (`remarks.json`), and `nvdisasm`/`cuobjdump` SASS analysis.
 
 ### Cross-tool consistency auditor (`scripts/audit_run.py`)
 
@@ -110,7 +110,7 @@ running it.
 - [Feature support matrix](#feature-support-matrix)
 - [NVIDIA backends (offline, no GPU required)](#nvidia-backends-offline-no-gpu-required)
   - [Region markers (`# CLAUDEBOLT-BEGIN` / `# CLAUDEBOLT-END`)](#region-markers-claudebolt-begin--claudebolt-end)
-  - [Caveat on `--debug-tileiras`](#caveat-on---debug-tileiras)
+  - [Note on `tileiras --print-before-all`](#note-on-tileiras---print-before-all)
   - [Cross-tool consistency auditor (`scripts/audit_run.py`)](#cross-tool-consistency-auditor-scriptsaudit_runpy)
   - [GitHub Pages hosting & blog-post embedding (`arjunmenonv.github.io/claudebolt`)](#github-pages-hosting--blog-post-embedding-arjunmenvgithubioclaudebolt)
 - [Requirements](#requirements)
@@ -484,8 +484,6 @@ run without recompiling, or if you care about the functions that
 --no-mca --no-disasm --no-passes --no-viewer
 --max-dump-mb 512        cap the streamed pass dump
 --timeout 900            per-compile timeout
---debug-tileiras PATH    opt-in older tileiras for --print-before-all (host callback LLVM only)
---min-tileiras-match F   opcode-match threshold for --debug-tileiras verification
 --debug-machine-scheduler  add the AMD Scheduler tab (needs an assertions llc)
 --sched-llc PATH         the assertions llc to use for the above
 --require-matching-llc   skip the Scheduler tab unless the debug llc has the
@@ -741,11 +739,6 @@ A large run being opened over `file://`. Serve it over HTTP with `make serve`
 **`triton-tileir` cannot find `triton_tileir` / `ENABLE_TILE`**
 Set `CLAUDEBOLT_TRITON_PYTHON=/usr/local/bin/python-triton-tileir` (inside
 `./cuda.sh`).
-
-**`--debug-tileiras` prints only host LLVM IR (`@__CUDA_TILEIR_FUNC_ON_ARGUMENTS_CHANGE`)**
-Expected on older `tileiras` (`13.1`/`13.2`) wheels. CUDA 13.5 `tileiras`
-removed `--print-before-all` and exposes `--remarks=all --remark-format=yaml`
-instead (captured automatically in `remarks.json`).
 
 **`no .amdgpu_metadata` in Resources**
 The compile produced no code object — check the Compile log tab; the build
