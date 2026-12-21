@@ -876,36 +876,68 @@ _PTX_EXTERN_SMEM_RE = re.compile(r"\.extern\s+\.shared\b")
 
 
 def parse_ptx_launch_hints(ptx_text: str) -> dict[str, dict[str, Any]]:
-    """Extract per-entry ``.reqntid`` / ``.maxntid`` and dynamic-SMEM hints from PTX."""
+    """Extract per-entry ``.reqntid`` / ``.maxntid`` and dynamic-SMEM hints from PTX.
+
+    Tracks brace depth so an ``.extern .shared`` declaration inside one
+    ``.entry`` body applies only to that entry, while a module-scope
+    ``.extern .shared`` declaration (outside any ``.entry``) applies to all
+    entries in the module.
+    """
     if not ptx_text:
         return {}
-    has_extern_smem = bool(_PTX_EXTERN_SMEM_RE.search(ptx_text))
+    module_extern_smem = False
     hints: dict[str, dict[str, Any]] = {}
     cur_name: str | None = None
+    brace_depth = 0
+    saw_entry_brace = False
     for line in ptx_text.splitlines():
-        me = _PTX_ENTRY_RE.search(line)
-        if me:
-            cur_name = me.group("name")
-            hints.setdefault(
-                cur_name,
-                {"reqntid": None, "maxntid": None, "has_extern_smem": has_extern_smem},
-            )
-            continue
+        stripped = line.split("//", 1)[0]
         if cur_name is None:
+            me = _PTX_ENTRY_RE.search(stripped)
+            if me:
+                cur_name = me.group("name")
+                hints.setdefault(
+                    cur_name,
+                    {"reqntid": None, "maxntid": None, "has_extern_smem": False},
+                )
+                brace_depth = stripped.count("{") - stripped.count("}")
+                saw_entry_brace = "{" in stripped
+                if saw_entry_brace and brace_depth <= 0:
+                    cur_name = None
+                    saw_entry_brace = False
+                    brace_depth = 0
+                continue
+            if _PTX_EXTERN_SMEM_RE.search(stripped):
+                module_extern_smem = True
             continue
-        mr = _PTX_REQNTID_RE.search(line)
+
+        if _PTX_EXTERN_SMEM_RE.search(stripped):
+            hints[cur_name]["has_extern_smem"] = True
+        mr = _PTX_REQNTID_RE.search(stripped)
         if mr and hints[cur_name]["reqntid"] is None:
             x = int(mr.group("x"))
             y = int(mr.group("y") or 1)
             z = int(mr.group("z") or 1)
             hints[cur_name]["reqntid"] = x * y * z
-            continue
-        mm = _PTX_MAXNTID_RE.search(line)
-        if mm and hints[cur_name]["maxntid"] is None:
-            x = int(mm.group("x"))
-            y = int(mm.group("y") or 1)
-            z = int(mm.group("z") or 1)
-            hints[cur_name]["maxntid"] = x * y * z
+        else:
+            mm = _PTX_MAXNTID_RE.search(stripped)
+            if mm and hints[cur_name]["maxntid"] is None:
+                x = int(mm.group("x"))
+                y = int(mm.group("y") or 1)
+                z = int(mm.group("z") or 1)
+                hints[cur_name]["maxntid"] = x * y * z
+
+        if "{" in stripped:
+            saw_entry_brace = True
+        brace_depth += stripped.count("{") - stripped.count("}")
+        if saw_entry_brace and brace_depth <= 0:
+            cur_name = None
+            saw_entry_brace = False
+            brace_depth = 0
+
+    if module_extern_smem:
+        for info in hints.values():
+            info["has_extern_smem"] = True
     return hints
 
 

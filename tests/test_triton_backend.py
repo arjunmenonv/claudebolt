@@ -571,3 +571,18 @@ def test_tileir_backend_runs_remarks_and_debug_verification(tmp_path, monkeypatc
     assert dumps.stages["tileir"] == "cuda_tile.module @m {}"
     assert dumps.stages["sass"] == "/*0000*/ NOP ;"
     assert dumps.remarks == [{"pass": "sched", "type": "Passed"}]
+
+
+def test_discover_kernels_disambiguates_hash_dirs_without_cubin(tmp_path):
+    from claudebolt.backends.triton import discover_kernels
+
+    d1 = tmp_path / "aaaa1111aaaa"
+    d2 = tmp_path / "bbbb2222bbbb"
+    d1.mkdir()
+    d2.mkdir()
+    (d1 / "matmul.ttir").write_text("module { // v1 }")
+    (d2 / "matmul.ttir").write_text("module { // v2 }")
+    found = discover_kernels(tmp_path)
+    assert len(found) == 2
+    assert {k.stages["ttir"] for k in found} == {"module { // v1 }", "module { // v2 }"}
+

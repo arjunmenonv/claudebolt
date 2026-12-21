@@ -573,13 +573,16 @@ class CuteDslBackend(Backend):
         mlir_path = art.preferred_mlir
         mlir_text = mlir_path.read_text(errors="replace") if mlir_path and mlir_path.is_file() else ""
 
-        # Best-effort dynamic SMEM extraction from CuTe MLIR launch config.
+        # Best-effort compile-time dynamic SMEM extraction from the selected
+        # kernel's own CuTe MLIR launch config (do not fall back to stderr IR
+        # dumps, which can contain other kernels).
         dyn_smem = 0
-        m_dyn = re.search(r"dynamicSmemBytes\s*=\s*%c(\d+)_i\d+", mlir_text)
-        if not m_dyn and (proc.stderr or ""):
-            m_dyn = re.search(r"dynamicSmemBytes\s*=\s*%c(\d+)_i\d+", proc.stderr or "")
-        if m_dyn:
-            dyn_smem = int(m_dyn.group(1))
+        dyn_matches = [
+            int(v)
+            for v in re.findall(r"dynamicSmemBytes\s*=\s*%c(\d+)_i\d+", mlir_text)
+        ]
+        if dyn_matches:
+            dyn_smem = max(dyn_matches)
 
         cubin_path = art.cubin or Path(f"<missing:{art.name}.cubin>")
         stages, resources, sass_artifact, tool_versions = nvidia_tools.analyze_cubin(

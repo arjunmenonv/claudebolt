@@ -444,6 +444,8 @@ def _trim_to_markers(r: dict[str, Any]) -> dict[str, Any]:
         if depth > 0:
             keep_ids.add(su)
     if not keep_ids:
+        r = dict(r)
+        r["marker_warning"] = "no SUs inside marker bracket; showing untrimmed region"
         return r
     if len(keep_ids) == len(r["sus"]):
         return r

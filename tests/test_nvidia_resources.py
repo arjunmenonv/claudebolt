@@ -347,3 +347,29 @@ Function my_k:
     assert out_unknown["kernels"][0]["shared_is_static_only"] is True
     assert any(w["kind"] == "dynamic_smem" for w in out_unknown["warnings"])
 
+
+def test_parse_ptx_launch_hints_scopes_extern_shared_per_entry():
+    from claudebolt import resources
+
+    ptx = """\
+.visible .entry k_dyn(.param .u64 p0)
+.reqntid 128, 1, 1
+{
+    .extern .shared .align 128 .b8 smem[];
+    ret;
+}
+
+.visible .entry k_static(.param .u64 p0)
+.reqntid 256, 1, 1
+{
+    .shared .align 16 .b8 static_buf[256];
+    ret;
+}
+"""
+    hints = resources.parse_ptx_launch_hints(ptx)
+    assert hints["k_dyn"]["has_extern_smem"] is True
+    assert hints["k_dyn"]["reqntid"] == 128
+    assert hints["k_static"]["has_extern_smem"] is False
+    assert hints["k_static"]["reqntid"] == 256
+
+

@@ -133,14 +133,10 @@ def audit_run(run_dir: Path, strict: bool = False, web: bool = False) -> dict[st
                         if not (fns[k].get("name") or "").startswith("$__internal"):
                             break
                         n_group += len(fns[k].get("instrs") or [])
-                    if n_group > n_json:
-                        count_issues.append(f"{jname}: parsed {n_group} > emit-json {n_json}")
-                    elif n_group < n_json:
-                        # Only allow small alignment padding if emit-json exceeds section total
-                        if n_json - n_group > 32:
-                            count_issues.append(
-                                f"{jname}: parsed {n_group} vs emit-json {n_json} (gap {n_json - n_group})"
-                            )
+                    if n_group != n_json:
+                        count_issues.append(
+                            f"{jname}: parsed {n_group} vs emit-json {n_json} (gap {n_json - n_group})"
+                        )
                 if matched_keys == 0:
                     count_issues.append("no sass.json function names matched nvdisasm --emit-json counts")
             record(

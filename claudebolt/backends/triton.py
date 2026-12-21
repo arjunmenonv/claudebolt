@@ -124,6 +124,7 @@ def discover_kernels(cache_dir: Path | str) -> list[CachedKernel]:
         return []
 
     found: dict[str, CachedKernel] = {}
+    stem_dirs: dict[str, Path] = {}
     for path in sorted(cache_dir.rglob("*")):
         if not path.is_file():
             continue
@@ -138,10 +139,13 @@ def discover_kernels(cache_dir: Path | str) -> list[CachedKernel]:
             continue
 
         # Key by (hash_dir, stem) when the same stem appears in multiple hash
-        # directories so specialized compilations never overwrite each other.
+        # directories so specialized compilations never overwrite each other,
+        # regardless of whether `.cubin` or `.ttir` is visited first.
         key = stem
-        if stem in found and found[stem].cubin_path and found[stem].cubin_path.parent != path.parent:
+        if stem in stem_dirs and stem_dirs[stem] != path.parent:
             key = f"{stem}_{path.parent.name[:8]}"
+        else:
+            stem_dirs[stem] = path.parent
         k = found.setdefault(key, CachedKernel(name=key))
         if ext in _STAGE_EXTS:
             k.stages[ext] = path.read_text(errors="replace")

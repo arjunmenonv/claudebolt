@@ -127,6 +127,36 @@ _PTX_DEBUG_FILE = ".nv_debug_ptx_txt"
 # Opcode classifier
 # ---------------------------------------------------------------------------
 
+_TMA_BASES = frozenset(
+    {
+        "UTMALDG",
+        "UTMASTG",
+        "UTMAREDG",
+        "UTMACCTL",
+        "UTMACMDFLUSH",
+        "UTMAPF",
+    }
+)
+
+_TMEM_BASES = frozenset(
+    {
+        "LDTM",
+        "STTM",
+        "UTCATOMSWS",
+        "UTCCP",
+        "UTCLD",
+        "UTCST",
+    }
+)
+
+_REG_BASES = frozenset(
+    {
+        "SETMAXREG",
+        "USETMAXREG",
+        "UVIRTCOUNT",
+    }
+)
+
 _TC_MMA_BASES = frozenset(
     {
         "MMA",
@@ -150,11 +180,7 @@ _TC_MMA_BASES = frozenset(
         "UTCMMA2",
         "UTCHMMA",
         "UTMMA",
-        "UTCCP",
-        "UTCLD",
-        "UTCST",
-        "LDTM",
-        "STTM",
+        "UTCSHIFT",
     }
 )
 
@@ -171,7 +197,6 @@ _SYNC_BASES = frozenset(
         "ERRBAR",
         "FENCE",
         "UTCBAR",
-        "UTCATOMSWS",
         "WARPSYNC",
         "ELECT",
         "VOTE",
@@ -253,9 +278,6 @@ _CTRL_BASES = frozenset(
         "BPT",
         "RTT",
         "TRAP",
-        "SETMAXREG",
-        "USETMAXREG",
-        "UVIRTCOUNT",
     }
 )
 
@@ -402,12 +424,14 @@ _IALU_BASES = frozenset(
 SASS_CLASSES = (
     "TC/MMA",
     "TMA",
+    "TMEM",
     "GMEM",
     "SMEM",
     "FALU",
     "IALU",
     "SFU",
     "CTRL",
+    "REG",
     "SYNC",
     "MOV/LDC",
     "NOP",
@@ -424,17 +448,15 @@ def classify_sass_opcode(opcode: str) -> str:
 
     if base in ("NOP", "UNOP"):
         return "NOP"
-    # Match explicit TMA opcodes rather than substring "TMA", which falsely
-    # matches USETMAXREG / SETMAXREG (warp-group register pool reallocation).
-    if base.startswith(("UTMA", "TMA")):
+    if base in _TMA_BASES:
         return "TMA"
-    if base in _SYNC_BASES or base.startswith(("BAR", "BSYNC", "MEMBAR", "DEPBAR", "ERRBAR", "UTCBAR")):
+    if base in _TMEM_BASES:
+        return "TMEM"
+    if base in _REG_BASES:
+        return "REG"
+    if base in _SYNC_BASES:
         return "SYNC"
-    if (
-        base in _TC_MMA_BASES
-        or base.endswith("MMA")
-        or base.startswith(("UTCQMMA", "UTCMMA", "UTCPMMA", "UTCSHIFT", "WGMMA", "QGMMA", "HGMMA"))
-    ):
+    if base in _TC_MMA_BASES:
         return "TC/MMA"
     if base in _GMEM_BASES:
         return "GMEM"

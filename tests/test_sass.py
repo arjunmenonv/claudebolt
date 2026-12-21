@@ -456,7 +456,60 @@ def test_classify_sass_opcode():
     assert sass.classify_sass_opcode("BRA") == "CTRL"
     assert sass.classify_sass_opcode("BAR.SYNC") == "SYNC"
     assert sass.classify_sass_opcode("LDCU.64") == "MOV/LDC"
-    assert sass.classify_sass_opcode("NOP") == "NOP"
+def test_usetmaxreg_not_misclassified_as_tma():
+    assert sass.classify_sass_opcode("USETMAXREG.DEALLOC.CTAPOOL") == "REG"
+    assert sass.classify_sass_opcode("SETMAXREG.INC.SYNC.ALIGNED") == "REG"
+    assert sass.classify_sass_opcode("UVIRTCOUNT.DEALLOC.SMPOOL") == "REG"
+    assert sass.classify_sass_opcode("UTMALDG.2D") == "TMA"
+    assert sass.classify_sass_opcode("UTMASTG.2D") == "TMA"
+    assert sass.classify_sass_opcode("UTMACCTL.PF") == "TMA"
+    assert sass.classify_sass_opcode("UTMACMDFLUSH") == "TMA"
+    # Explicit allowlist: arbitrary prefix matches must fall through to OTHER.
+    assert sass.classify_sass_opcode("TMAFOO") == "OTHER"
+    assert sass.classify_sass_opcode("UTMA_UNKNOWN") == "OTHER"
+    assert sass.classify_sass_opcode("LDTM.16dp32bit_t0_t15.x32") == "TMEM"
+    assert sass.classify_sass_opcode("STTM.16dp32bit_t0_t15.x32") == "TMEM"
+    assert sass.classify_sass_opcode("UTCATOMSWS.AND") == "TMEM"
+    assert sass.classify_sass_opcode("VOTEU.ANY") == "SYNC"
+    assert sass.classify_sass_opcode("I2FP.F32.U32") == "FALU"
+
+
+def test_parse_life_ranges_inherits_cols_for_subfunctions():
+    plr = """\
+\t.section\t.text.my_kernel,"ax",@progbits
+\t// +-------+------+------+-------+
+\t// |  GPR  | PRED | UGPR | UPRED |
+\t// +-------+------+------+-------+
+\t/*0000*/   NOP ;   // |   1   |   0  |   2  |   0   |
+\t.type\t$__internal_0_trap,@function
+$__internal_0_trap:
+\t/*0010*/   BPT.TRAP 0x1 ;   // |   3   |   1  |   0  |   0   |
+"""
+    res = sass.parse_life_ranges(plr)
+    assert res["functions"]["my_kernel"]["peaks"]["GPR"] == 1
+    assert res["functions"]["$__internal_0_trap"]["peaks"]["GPR"] == 3
+    assert res["functions"]["$__internal_0_trap"]["peaks"]["PRED"] == 1
+
+
+def test_parse_bbcfg_dominator_backedge():
+    # Cold block at lower PC reachable via forward jump from entry is NOT a back-edge.
+    dot = """\
+digraph CFG {
+  subgraph "cluster_fn" {
+    cold [label="{0000: NOP}"];
+    entry [label="{0010: BRA cold}"];
+    entry -> cold;
+    loop [label="{0020: BRA loop}"];
+    entry -> loop;
+    loop -> loop;
+  }
+}
+"""
+    res = sass.parse_bbcfg(dot)
+    edges = {(e["src"], e["dst"]): e["is_backedge"] for e in res["functions"]["fn"]["edges"]}
+    assert edges[("entry", "cold")] is False
+    assert edges[("loop", "loop")] is True
+
     assert sass.classify_sass_opcode("UNKNOWN_OP") == "OTHER"
 
 
@@ -523,19 +576,6 @@ def test_build_sass_artifact_empty_returns_unavailable():
     art = sass.build_sass_artifact("")
     assert art["available"] is False
     assert art["functions"] == []
-
-
-def test_usetmaxreg_not_misclassified_as_tma():
-    assert sass.classify_sass_opcode("USETMAXREG.DEALLOC.CTAPOOL") == "CTRL"
-    assert sass.classify_sass_opcode("SETMAXREG.INC.SYNC.ALIGNED") == "CTRL"
-    assert sass.classify_sass_opcode("UTMALDG.2D") == "TMA"
-    assert sass.classify_sass_opcode("UTMASTG.2D") == "TMA"
-    assert sass.classify_sass_opcode("LDTM.16dp32bit_t0_t15.x32") == "TC/MMA"
-    assert sass.classify_sass_opcode("STTM.16dp32bit_t0_t15.x32") == "TC/MMA"
-    assert sass.classify_sass_opcode("UTCATOMSWS.AND") == "SYNC"
-    assert sass.classify_sass_opcode("VOTEU.ANY") == "SYNC"
-    assert sass.classify_sass_opcode("I2FP.F32.U32") == "FALU"
-    assert sass.classify_sass_opcode("UVIRTCOUNT.DEALLOC.SMPOOL") == "CTRL"
 
 
 def test_parse_life_ranges_inherits_cols_for_subfunctions():
