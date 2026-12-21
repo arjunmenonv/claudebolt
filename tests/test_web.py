@@ -73,6 +73,9 @@ def test_build_site_is_self_contained(sample_run: Path, tmp_path: Path):
     assert "run.json" in run_idx["files"]
     assert "raw_pass_dump.txt" not in run_idx["files"]
     assert "kernel.cubin" not in run_idx["files"]
+    assert isinstance(run_idx.get("pass_meta"), list)
+    assert len(run_idx["pass_meta"]) > 0
+    assert {"filename", "order", "level", "pass_name", "pipeline"} <= set(run_idx["pass_meta"][0])
 
 
 def test_web_cli_export_and_build(sample_run: Path, tmp_path: Path, capsys):

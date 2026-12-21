@@ -30,7 +30,7 @@ from .backends.base import ClaudeboltError
 from .collect import STAGE_LABELS, sort_stages
 from .pipeline import HARDWARE_PHASES, PHASE_LABELS, PHASES, classify
 
-_PASS_FILE_RE = re.compile(r"^(?P<order>\d{3,})_(?P<level>[a-z0-9]+)_(?P<name>.+)\.(?P<ext>\w+)$")
+_PASS_FILE_RE = re.compile(r"^(?P<order>\d{3,})_(?P<level>[a-z0-9_]+)_(?P<name>.+)\.(?P<ext>\w+)$")
 
 #: Top-level JSON/text artifacts copied into curated web runs and exported zips.
 _STATIC_FILES = (
@@ -132,7 +132,7 @@ flex-direction:column;gap:10px;font-size:16px;color:var(--fg)}
 # same-origin relative ./runs/ paths.
 _WEB_JS = r"""
 const _WEB_CONST = window.__CB_WEB__;
-const _PASS_RE = /^(\d{3,})_([a-z0-9]+)_(.+)\.(\w+)$/;
+const _PASS_RE = /^(\d{3,})_([a-z0-9_]+)_(.+)\.(\w+)$/;
 const _HEADER_LINES = 10;
 const _dec = new TextDecoder("utf-8", {fatal: false});
 
@@ -159,9 +159,9 @@ async function _inflateRaw(u8){
     throw new Error("Browser lacks DecompressionStream('deflate-raw'); use a modern Chrome/Firefox/Safari.");
   const ds = new DecompressionStream("deflate-raw");
   const writer = ds.writable.getWriter();
-  writer.write(u8);
-  writer.close();
-  const buf = await new Response(ds.readable).arrayBuffer();
+  const writePromise = writer.write(u8).then(() => writer.close());
+  const bufPromise = new Response(ds.readable).arrayBuffer();
+  const [, buf] = await Promise.all([writePromise, bufPromise]);
   return new Uint8Array(buf);
 }
 
@@ -173,13 +173,19 @@ async function openZipStore(arrayBuffer){
   let eocd = -1;
   const minOff = Math.max(0, u8.length - 65557);
   for (let i = u8.length - 22; i >= minOff; i--){
-    if (dv.getUint32(i, true) === 0x06054b50){ eocd = i; break; }
+    if (dv.getUint32(i, true) === 0x06054b50){
+      const commentLen = dv.getUint16(i + 20, true);
+      if (i + 22 + commentLen === u8.length){ eocd = i; break; }
+    }
   }
   if (eocd < 0) throw new Error("Not a valid .zip archive (missing EOCD record)");
   const cdCount = dv.getUint16(eocd + 10, true);
   let cdOff = dv.getUint32(eocd + 16, true);
+  if (cdCount === 0xFFFF || cdOff === 0xFFFFFFFF)
+    throw new Error("ZIP64 archives are not supported by the browser loader");
   const rawEntries = [];
   for (let i = 0; i < cdCount; i++){
+    if (cdOff + 46 > u8.length) throw new Error("Corrupt ZIP central directory (truncated)");
     if (dv.getUint32(cdOff, true) !== 0x02014b50)
       throw new Error("Corrupt ZIP central directory entry");
     const method = dv.getUint16(cdOff + 10, true);
@@ -188,6 +194,7 @@ async function openZipStore(arrayBuffer){
     const extraLen = dv.getUint16(cdOff + 30, true);
     const commentLen = dv.getUint16(cdOff + 32, true);
     const localOff = dv.getUint32(cdOff + 42, true);
+    if (cdOff + 46 + nameLen > u8.length) throw new Error("Corrupt ZIP entry name");
     const name = _normZipName(_dec.decode(u8.subarray(cdOff + 46, cdOff + 46 + nameLen)));
     cdOff += 46 + nameLen + extraLen + commentLen;
     if (!name.endsWith("/")) rawEntries.push({name, method, compSize, localOff});
@@ -203,11 +210,13 @@ async function openZipStore(arrayBuffer){
     const e = entries.get(_normZipName(rel));
     if (!e) throw new Error(`missing in zip: ${rel}`);
     const lfh = e.localOff;
+    if (lfh + 30 > u8.length) throw new Error(`corrupt local header offset for ${rel}`);
     if (dv.getUint32(lfh, true) !== 0x04034b50)
       throw new Error(`corrupt local header for ${rel}`);
     const fnLen = dv.getUint16(lfh + 26, true);
     const exLen = dv.getUint16(lfh + 28, true);
     const start = lfh + 30 + fnLen + exLen;
+    if (start + e.compSize > u8.length) throw new Error(`truncated entry data for ${rel}`);
     const raw = u8.subarray(start, start + e.compSize);
     if (e.method === 0) return raw;
     if (e.method === 8) return await _inflateRaw(raw);
@@ -250,7 +259,7 @@ function _sortStageExts(exts){
   });
 }
 
-async function buildModelFromStore(store, fileList, runName){
+async function buildModelFromStore(store, fileList, runName, passMeta){
   const has = name => fileList.includes(name);
   const tryJson = async (name, fallback) => {
     if (!has(name)) return fallback;
@@ -265,25 +274,29 @@ async function buildModelFromStore(store, fileList, runName){
   const passNames = fileList.filter(f => !f.includes("/") && _PASS_RE.test(f)).sort();
   const stageNames = fileList.filter(f => !f.includes("/") && f.startsWith("stage_final.")).sort();
 
-  // For HTTP static runs we load pass bodies lazily on demand; for local zips
-  // we intern them immediately if small (<8 MB total) or load lazily from memory.
+  // Hosted HTTP runs embed pass_meta in index.json so initial load fetches 0
+  // pass bodies; dropped .zip archives scan headers from memory.
   const lazy = true;
   const passes = [];
-  for (const fname of passNames){
-    const m = _PASS_RE.exec(fname);
-    const full = await tryText(fname);
-    const {meta} = _readPassHeader(full.split("\n").slice(0, _HEADER_LINES + 2).join("\n"));
-    const level = meta.stage || m[2];
-    const passName = meta.pass || m[3];
-    passes.push({
-      filename: fname,
-      order: +(meta.order || m[1]),
-      level,
-      pass_name: passName,
-      scope: meta.scope || "",
-      changed: (meta.changed || "yes").toLowerCase() !== "no",
-      pipeline: meta.pipeline || "hw",
-    });
+  if (Array.isArray(passMeta) && passMeta.length){
+    for (const pm of passMeta) passes.push(Object.assign({}, pm));
+  } else {
+    for (const fname of passNames){
+      const m = _PASS_RE.exec(fname);
+      const full = await tryText(fname);
+      const {meta} = _readPassHeader(full.split("\n").slice(0, _HEADER_LINES + 2).join("\n"));
+      const level = meta.stage || m[2];
+      const passName = meta.pass || m[3];
+      passes.push({
+        filename: fname,
+        order: +(meta.order || m[1]),
+        level,
+        pass_name: passName,
+        scope: meta.scope || "",
+        changed: (meta.changed || "yes").toLowerCase() !== "no",
+        pipeline: meta.pipeline || "target-ir",
+      });
+    }
   }
   passes.sort((a, b) => a.order - b.order);
 
@@ -375,7 +388,7 @@ async function loadHostedRun(slug, updateUrl){
   const base = new URL(`runs/${encodeURIComponent(slug)}/`, document.baseURI).href;
   const store = window.createHttpStore(base);
   const idx = await store.readJson("index.json");
-  const model = await buildModelFromStore(store, idx.files || [], slug);
+  const model = await buildModelFromStore(store, idx.files || [], slug, idx.pass_meta || null);
   _curSlug = slug;
   const sel = document.getElementById("webRunSel");
   if (sel) sel.value = slug;
@@ -458,9 +471,10 @@ async function initWeb(){
       const m = await r.json();
       _manifest = m.runs || [];
       if (picker){
+        const _esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
         picker.innerHTML = `<option value="">Select example run…</option>` +
           _manifest.map(item =>
-            `<option value="${item.slug}">${item.title || item.slug} (${item.backend}, ${item.arch || "gpu"})</option>`
+            `<option value="${_esc(item.slug)}">${_esc(item.title || item.slug)} (${_esc(item.backend)}, ${_esc(item.arch || "gpu")})</option>`
           ).join("");
       }
     }
@@ -556,7 +570,22 @@ def build_site(
             shutil.copy2(src, target)
             rel_list.append(rel)
 
-        (dest / "index.json").write_text(json.dumps({"slug": slug, "files": sorted(rel_list)}, indent=2) + "\n")
+        pass_meta = [
+            {
+                "filename": p["filename"],
+                "order": p["order"],
+                "level": p["level"],
+                "pass_name": p["pass_name"],
+                "scope": p["scope"],
+                "changed": p["changed"],
+                "pipeline": p["pipeline"],
+            }
+            for p in viewer.read_pass_files(dest, with_content=False)
+        ]
+        (dest / "index.json").write_text(
+            json.dumps({"slug": slug, "files": sorted(rel_list), "pass_meta": pass_meta}, indent=2)
+            + "\n"
+        )
 
         run_json = run_dir / "run.json"
         rm: dict[str, Any] = json.loads(run_json.read_text()) if run_json.is_file() else {}

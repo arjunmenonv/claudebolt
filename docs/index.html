@@ -383,12 +383,17 @@ const bodyCache = new Map();
 function createHttpStore(baseURI){
   const base = baseURI || document.baseURI;
   const resolveUrl = name => name.split("/").map(encodeURIComponent).join("/");
+  const cache = new Map();
   return {
     async readText(name){
+      if (cache.has(name)) return cache.get(name);
       const url = new URL(resolveUrl(name), base).href;
       const r = await fetch(url);
       if (!r.ok) throw new Error(`${name}: HTTP ${r.status}`);
-      return await r.text();
+      const txt = await r.text();
+      if (cache.size > 60) cache.delete(cache.keys().next().value);
+      cache.set(name, txt);
+      return txt;
     },
     async readJson(name){
       const txt = await this.readText(name);
@@ -532,17 +537,19 @@ function parseLocs(text){
     if (m){
       const path = canonPath(m[1]);
       if (m[1] !== "-") res = {file: path, line: +m[2], col: +m[3], key: path + ":" + m[2]};
-    } else if ((m = /^loc\(callsite\((#loc\w+)\s+at\s+(#loc\w+)\)\)/.exec(rhs))){
+    } else if ((m = /^loc\("([^"]+)"\((#loc\w*)\)\)/.exec(rhs))){
+      res = resolveMlir(m[2], depth + 1);
+    } else if ((m = /^loc\(callsite\((#loc\w*)\s+at\s+(#loc\w*)\)\)/.exec(rhs))){
       const inner = resolveMlir(m[1], depth + 1);
       const outer = resolveMlir(m[2], depth + 1);
       res = inner ? {...inner, rootKey: outer ? (outer.rootKey || outer.key) : inner.key} : outer;
-    } else if ((m = /^#cuda_tile\.di_loc<(#loc\w+)\s+in\s+/.exec(rhs))){
+    } else if ((m = /^#cuda_tile\.di_loc<(#loc\w*)\s+in\s+/.exec(rhs))){
       res = resolveMlir(m[1], depth + 1);
     } else if ((m = /#cuda_tile\.di_loc<[^>]*file\s*=\s*"([^"]+)"[^>]*line\s*=\s*(\d+)(?:[^>]*column\s*=\s*(\d+))?/.exec(rhs))){
       const path = canonPath(m[1]);
       res = {file: path, line: +m[2], col: +(m[3]||0), key: path + ":" + m[2]};
-    } else if ((m = /^loc\(fused(?:\[[^\]]*\])?\[([^\]]+)\]\)/.exec(rhs))){
-      for (const ref of m[1].matchAll(/#loc\w+/g)){
+    } else if ((m = /^loc\(fused(?:<[^>]*>|\[[^\]]*\])?\[([^\]]+)\]\)/.exec(rhs))){
+      for (const ref of m[1].matchAll(/#loc\w*/g)){
         const r = resolveMlir(ref[0], depth + 1);
         if (r){ res = r; break; }
       }
@@ -579,10 +586,20 @@ function lineLocs(lines, locs){
     if (mir) return mir;
     let m = /!dbg !(\d+)/.exec(ln);
     if (m) return locs.get(+m[1]) || null;
-    m = /\bloc\((#loc\w+)\)/.exec(ln);
-    if (m) return locs.get(m[1]) || null;
-    m = /\bloc\("([^"]+)":(\d+):(\d+)\)/.exec(ln);
-    if (m && m[1] !== "-"){
+    // Trailing MLIR loc(#loc...) or inline loc("file":line:col)
+    const locMatches = [...ln.matchAll(/\bloc\((#loc\w*|"[^"]+":\d+:\d+)\)/g)];
+    if (locMatches.length){
+      const tok = locMatches[locMatches.length - 1][1];
+      if (tok.startsWith("#loc")) return locs.get(tok) || null;
+      const fm = /^"([^"]+)":(\d+):(\d+)$/.exec(tok);
+      if (fm && fm[1] !== "-"){
+        const path = canonPath(fm[1]);
+        return {file: path, line: +fm[2], col: +fm[3], key: path + ":" + fm[2]};
+      }
+    }
+    // cuTile Python IR trailing comment: `// /path/file.py:line:col`
+    m = /\s\/\/\s+([^:\s][^:]*):(\d+):(\d+)\s*$/.exec(ln);
+    if (m){
       const path = canonPath(m[1]);
       return {file: path, line: +m[2], col: +m[3], key: path + ":" + m[2]};
     }
@@ -685,8 +702,9 @@ async function renderDiff(){
   const [prevText, curText] = await Promise.all([
     prev ? passBody(prev) : Promise.resolve(""), passBody(cur)]);
   if (token !== diffToken) return;  // a newer selection won
-  const a = prevText.split("\n").slice(0, MAX_RENDER_LINES);
-  const b = curText.split("\n").slice(0, MAX_RENDER_LINES);
+  const fullA = prevText.split("\n"), fullB = curText.split("\n");
+  const a = fullA.slice(0, MAX_RENDER_LINES);
+  const b = fullB.slice(0, MAX_RENDER_LINES);
   const al = lineLocs(a, parseLocs(prevText)), bl = lineLocs(b, parseLocs(curText));
   locFiles = new Set([...al, ...bl].filter(Boolean).map(l => l.file));
   // On a lazy run the source text is not embedded, so the interleave would
@@ -699,16 +717,17 @@ async function renderDiff(){
              .then(() => { if (token === diffToken) renderDiff(); });
     }
   }
-  // An LLVM IR pass printed at function scope carries `!dbg !N` with no
-  // metadata table, and the ids are renumbered every pass, so they cannot be
-  // resolved after the fact.  Say so instead of showing a blank gutter.
-  $("srcNote").innerHTML =
-    (srcFiles.length && !locFiles.size && /!dbg !\d+/.test(curText))
-      ? '<div class="warnbar">no source locations in this pass — LLVM IR is printed ' +
-        'at function scope, which omits the <code>!DILocation</code> table. ' +
-        'Re-run with <code>--module-scope</code> for IR-level correlation; ' +
-        'MIR passes and the Source tab correlate either way.</div>'
-      : "";
+  const notes = [];
+  if (fullB.length > MAX_RENDER_LINES)
+    notes.push(`<div class="warnbar">truncated: showing first ${MAX_RENDER_LINES.toLocaleString()} of ${fullB.length.toLocaleString()} lines</div>`);
+  if (split && (a.length > 4000 || b.length > 4000))
+    notes.push(`<div class="warnbar">pass exceeds 4,000 lines — side-by-side LCS diff highlighting skipped for performance</div>`);
+  if (srcFiles.length && !locFiles.size && /!dbg !\d+/.test(curText))
+    notes.push('<div class="warnbar">no source locations in this pass — LLVM IR is printed ' +
+      'at function scope, which omits the <code>!DILocation</code> table. ' +
+      'Re-run with <code>--module-scope</code> for IR-level correlation; ' +
+      'MIR passes and the Source tab correlate either way.</div>');
+  $("srcNote").innerHTML = notes.join("");
   if (!split){
     $("diff").className = "diff uni";
     $("diff").innerHTML = paneHTML(`After ${cur.pass_name}`, b.map((l,i)=>[l,'',bl[i]]));
@@ -912,9 +931,11 @@ function renderSource(){
     // instructions that belong to no row and would otherwise vanish.
     const zero = asmCounts[f.path + ":0"] || 0;
     const total = fileWeight(f);
+    const srcDesc = isNvidiaRun()
+      ? `<code>nvdisasm -gi</code> debug info in <code>stage_final.sass</code>`
+      : `DWARF <code>.loc</code> directives in <code>stage_final.s</code>`;
     el.innerHTML = tabs +
-      `<div class="hint">${total.toLocaleString()} machine instructions from the DWARF ` +
-      `<code>.loc</code> directives in <code>stage_final.s</code>` +
+      `<div class="hint">${total.toLocaleString()} machine instructions from ${srcDesc}` +
       (zero ? `, of which ${zero.toLocaleString()} are compiler-generated (line 0)` : "") +
       `; click a line to pin it in the pass diff` +
       (clipped ? ` &mdash; showing the first ${MAX_RENDER_LINES.toLocaleString()} of ` +
@@ -1122,15 +1143,15 @@ function renderCorrelate(){
       if (rs.value === "") return;
       const r = regions[+rs.value];
       if (r && r.file){
-        pivotToKey(`${canonPath(r.file)}:${r.start_line}`, {scrollSource: true});
-        // Pick first attributed source line in region if start_line is a comment
+        let targetKey = `${canonPath(r.file)}:${r.start_line}`;
         for (let ln = r.start_line; ln <= r.end_line; ln++){
           const k = `${canonPath(r.file)}:${ln}`;
           if ((corrData && corrData.map && corrData.map[k]) || (asmCounts[k] > 0)){
-            pivotToKey(k, {scrollSource: true});
+            targetKey = k;
             break;
           }
         }
+        pivotToKey(targetKey, {scrollSource: true});
       }
     };
     el.querySelectorAll(".ptog").forEach(b => b.onclick = () => {
@@ -1246,7 +1267,7 @@ function bindGenClicks(el, ext){
     }
     const key = srcKeyForGen(ext, n);
     if (key) pivotToKey(key, {scrollSource: true});
-    else showCorrPanes();
+    else { corrCur = null; syncSourceSel(false); showCorrPanes(); }
   });
 }
 
@@ -1498,10 +1519,13 @@ function renderBanner(){
       ? `${k.peak_live_gpr ?? '-'}G/${k.peak_live_ugpr ?? '-'}U` : null;
     const spills = (k.spill_stores || 0) + (k.spill_loads || 0);
     const stkLoc = (k.stack_bytes || 0) + (k.local_bytes || 0);
+    const smemLabel = k.dynamic_smem_bytes
+      ? `Shared (${(k.shared_bytes||0).toLocaleString()} static + ${k.dynamic_smem_bytes.toLocaleString()} dyn)`
+      : `${(k.shared_bytes||0).toLocaleString()} B${k.shared_is_static_only ? ' (static)' : ''}`;
     parts.push(
       `<div class="kv"><span class="k">Regs</span><span class="v ${o.over_reg_cap?'bad':''}">${k.regs ?? '-'}</span></div>`,
       live ? `<div class="kv"><span class="k">Peak Live</span><span class="v">${live}</span></div>` : "",
-      `<div class="kv"><span class="k">Shared</span><span class="v">${(k.shared_bytes||0).toLocaleString()} B</span></div>`,
+      `<div class="kv"><span class="k" title="Static shared memory from cuobjdump -res-usage (plus dynamicSmemBytes when known)">Shared</span><span class="v">${smemLabel}</span></div>`,
       `<div class="kv"><span class="k">Stack/Local</span><span class="v ${stkLoc?'warn':''}">${stkLoc} B</span></div>`,
       `<div class="kv"><span class="k">Spills</span><span class="v ${spills?'bad':''}">${k.spill_stores||0}st/${k.spill_loads||0}ld</span></div>`,
       `<div class="kv"><span class="k">Blocks/SM</span><span class="v">${o.blocks_per_sm ?? '-'}</span></div>`,
@@ -1530,6 +1554,8 @@ const WARN_LABELS = {
   over_vgpr_cap: "kernels exceed the VGPR encoding cap",
   over_reg_cap: "kernels exceed the register cap",
   no_metadata: "resource metadata missing",
+  dynamic_smem: "kernels use dynamic shared memory (occupancy is an upper bound)",
+  unknown_arch_limits: "kernels use fallback occupancy hardware limits",
 };
 
 // A 144-instantiation build produces ~300 per-kernel warnings.  Printed one
@@ -1537,6 +1563,10 @@ const WARN_LABELS = {
 // click away.
 function warningsHTML(){
   let out = "";
+  if (M.cute_dump_diverged && (M.cute_skipped_passes || []).length)
+    out += `<div class="warnbar">CuTe-DSL clone pass dump skipped ${M.cute_skipped_passes.length} ` +
+      `unregistered internal pass(es) (${esc(M.cute_skipped_passes.join(", "))}); downstream MLIR ` +
+      `passes may diverge from the untouched PTX/cubin build.</div>`;
   if (M.lazy && !M.is_web)
     out += `<div class="warnbar">${(M.artifact_bytes/1e6).toFixed(0)} MB of IR in this run: ` +
       `pass and stage bodies are loaded on demand, so open this page through ` +
@@ -1622,7 +1652,11 @@ function renderLivenessChart(container, kernel){
   if (!container) return;
   loadSass().then(s => {
     if (!container.isConnected || !s || !s.available || !(s.functions||[]).length) return;
-    const fn = pickDefaultSassFn(s);
+    const fns = s.functions;
+    const fn = fns.find(f => f.name === M.kernel && (f.instrs||[]).length)
+      || fns.find(f => !f.name.startsWith("$__internal") && (f.instrs||[]).length)
+      || fns.find(f => (f.instrs||[]).length)
+      || fns[0];
     const instrs = (fn && fn.instrs) || [];
     if (!instrs.some(ins => ins.live && (ins.live.GPR != null || ins.live.UGPR != null))) return;
     const W = 920, H = 210, pl = 44, pr = 18, pt = 18, pb = 28;
@@ -1979,19 +2013,22 @@ function sassCfgView(bbcfgFn, encBBIds, selBB){
     if (!succ.has(e.src)) succ.set(e.src, []);
     succ.get(e.src).push(e.dst);
   }
+  const indeg = new Map();
+  for (const b of blocks) indeg.set(b.id, 0);
+  for (const [u, vs] of succ) for (const v of vs) indeg.set(v, (indeg.get(v) || 0) + 1);
   const layer = new Map();
-  const entry = blocks[0].id;
-  const q = [entry]; layer.set(entry, 0);
-  while (q.length){
-    const u = q.shift(), lu = layer.get(u);
+  const topoQ = [];
+  for (const b of blocks) if (indeg.get(b.id) === 0){ topoQ.push(b.id); layer.set(b.id, 0); }
+  while (topoQ.length){
+    const u = topoQ.shift(), lu = layer.get(u) || 0;
     for (const v of (succ.get(u) || [])){
-      if (!layer.has(v) || (layer.get(v) < lu + 1 && lu + 1 < blocks.length)){
-        layer.set(v, lu + 1); q.push(v);
-      }
+      if ((layer.get(v) ?? -1) < lu + 1) layer.set(v, lu + 1);
+      indeg.set(v, indeg.get(v) - 1);
+      if (indeg.get(v) === 0) topoQ.push(v);
     }
   }
-  let maxL = Math.max(0, ...layer.values());
-  for (const b of blocks) if (!layer.has(b.id)) layer.set(b.id, ++maxL > blocks.length ? 0 : maxL);
+  const maxL = layer.size ? Math.max(...layer.values()) : 0;
+  for (const b of blocks) if (!layer.has(b.id)) layer.set(b.id, maxL + 1);
   const byL = new Map();
   for (const b of blocks){ const l = layer.get(b.id); if (!byL.has(l)) byL.set(l, []); byL.get(l).push(b); }
   const ls = [...byL.keys()].sort((a,b) => a - b);
@@ -2559,15 +2596,20 @@ function paneSearch(container){
       setTimeout(() => mark.remove(), 1200);
     }
   }
+  const closeSearch = () => {
+    bar.classList.remove("open");
+    if (window.CSS && CSS.highlights) CSS.highlights.delete("pane-find");
+    document.querySelectorAll(".search-cur-mark").forEach(e => e.remove());
+  };
   inp.oninput = doSearch;
   inp.onkeydown = e => {
     if (e.key === "Enter"){ e.shiftKey ? nav(-1) : nav(1); e.preventDefault(); }
-    if (e.key === "Escape"){ bar.classList.remove("open"); e.stopPropagation(); }
+    if (e.key === "Escape"){ closeSearch(); e.stopPropagation(); }
   };
   function nav(dir){ if (!s.hits.length) return; s.cur = (s.cur + dir + s.hits.length) % s.hits.length; scrollToHit(s); }
   bar.querySelector(".prev").onclick = () => nav(-1);
   bar.querySelector(".next").onclick = () => nav(1);
-  bar.querySelector(".close").onclick = () => bar.classList.remove("open");
+  bar.querySelector(".close").onclick = closeSearch;
   inp.focus();
 }
 
@@ -2761,7 +2803,7 @@ function bootViewer(model, store){
   renderText("log", M.compile_log);
 
   const qTab = params.get("tab");
-  const validTab = qTab && document.querySelector(`#mainTabs .tab[data-p="${qTab}"]:not(.hidden)`);
+  const validTab = qTab && document.querySelector(`#mainTabs .tab[data-p="${CSS.escape(qTab)}"]:not(.hidden)`);
   selectTab(validTab ? qTab : (M.passes.length ? "passes" : (M.stages.length ? "stages" : "resources")));
 }
 window.bootViewer = bootViewer;
@@ -2770,7 +2812,7 @@ if (window.__CB__) bootViewer(window.__CB__, window.__CB_STORE__);
 </script>
 <script>
 const _WEB_CONST = window.__CB_WEB__;
-const _PASS_RE = /^(\d{3,})_([a-z0-9]+)_(.+)\.(\w+)$/;
+const _PASS_RE = /^(\d{3,})_([a-z0-9_]+)_(.+)\.(\w+)$/;
 const _HEADER_LINES = 10;
 const _dec = new TextDecoder("utf-8", {fatal: false});
 
@@ -2797,9 +2839,9 @@ async function _inflateRaw(u8){
     throw new Error("Browser lacks DecompressionStream('deflate-raw'); use a modern Chrome/Firefox/Safari.");
   const ds = new DecompressionStream("deflate-raw");
   const writer = ds.writable.getWriter();
-  writer.write(u8);
-  writer.close();
-  const buf = await new Response(ds.readable).arrayBuffer();
+  const writePromise = writer.write(u8).then(() => writer.close());
+  const bufPromise = new Response(ds.readable).arrayBuffer();
+  const [, buf] = await Promise.all([writePromise, bufPromise]);
   return new Uint8Array(buf);
 }
 
@@ -2811,13 +2853,19 @@ async function openZipStore(arrayBuffer){
   let eocd = -1;
   const minOff = Math.max(0, u8.length - 65557);
   for (let i = u8.length - 22; i >= minOff; i--){
-    if (dv.getUint32(i, true) === 0x06054b50){ eocd = i; break; }
+    if (dv.getUint32(i, true) === 0x06054b50){
+      const commentLen = dv.getUint16(i + 20, true);
+      if (i + 22 + commentLen === u8.length){ eocd = i; break; }
+    }
   }
   if (eocd < 0) throw new Error("Not a valid .zip archive (missing EOCD record)");
   const cdCount = dv.getUint16(eocd + 10, true);
   let cdOff = dv.getUint32(eocd + 16, true);
+  if (cdCount === 0xFFFF || cdOff === 0xFFFFFFFF)
+    throw new Error("ZIP64 archives are not supported by the browser loader");
   const rawEntries = [];
   for (let i = 0; i < cdCount; i++){
+    if (cdOff + 46 > u8.length) throw new Error("Corrupt ZIP central directory (truncated)");
     if (dv.getUint32(cdOff, true) !== 0x02014b50)
       throw new Error("Corrupt ZIP central directory entry");
     const method = dv.getUint16(cdOff + 10, true);
@@ -2826,6 +2874,7 @@ async function openZipStore(arrayBuffer){
     const extraLen = dv.getUint16(cdOff + 30, true);
     const commentLen = dv.getUint16(cdOff + 32, true);
     const localOff = dv.getUint32(cdOff + 42, true);
+    if (cdOff + 46 + nameLen > u8.length) throw new Error("Corrupt ZIP entry name");
     const name = _normZipName(_dec.decode(u8.subarray(cdOff + 46, cdOff + 46 + nameLen)));
     cdOff += 46 + nameLen + extraLen + commentLen;
     if (!name.endsWith("/")) rawEntries.push({name, method, compSize, localOff});
@@ -2841,11 +2890,13 @@ async function openZipStore(arrayBuffer){
     const e = entries.get(_normZipName(rel));
     if (!e) throw new Error(`missing in zip: ${rel}`);
     const lfh = e.localOff;
+    if (lfh + 30 > u8.length) throw new Error(`corrupt local header offset for ${rel}`);
     if (dv.getUint32(lfh, true) !== 0x04034b50)
       throw new Error(`corrupt local header for ${rel}`);
     const fnLen = dv.getUint16(lfh + 26, true);
     const exLen = dv.getUint16(lfh + 28, true);
     const start = lfh + 30 + fnLen + exLen;
+    if (start + e.compSize > u8.length) throw new Error(`truncated entry data for ${rel}`);
     const raw = u8.subarray(start, start + e.compSize);
     if (e.method === 0) return raw;
     if (e.method === 8) return await _inflateRaw(raw);
@@ -2888,7 +2939,7 @@ function _sortStageExts(exts){
   });
 }
 
-async function buildModelFromStore(store, fileList, runName){
+async function buildModelFromStore(store, fileList, runName, passMeta){
   const has = name => fileList.includes(name);
   const tryJson = async (name, fallback) => {
     if (!has(name)) return fallback;
@@ -2903,25 +2954,29 @@ async function buildModelFromStore(store, fileList, runName){
   const passNames = fileList.filter(f => !f.includes("/") && _PASS_RE.test(f)).sort();
   const stageNames = fileList.filter(f => !f.includes("/") && f.startsWith("stage_final.")).sort();
 
-  // For HTTP static runs we load pass bodies lazily on demand; for local zips
-  // we intern them immediately if small (<8 MB total) or load lazily from memory.
+  // Hosted HTTP runs embed pass_meta in index.json so initial load fetches 0
+  // pass bodies; dropped .zip archives scan headers from memory.
   const lazy = true;
   const passes = [];
-  for (const fname of passNames){
-    const m = _PASS_RE.exec(fname);
-    const full = await tryText(fname);
-    const {meta} = _readPassHeader(full.split("\n").slice(0, _HEADER_LINES + 2).join("\n"));
-    const level = meta.stage || m[2];
-    const passName = meta.pass || m[3];
-    passes.push({
-      filename: fname,
-      order: +(meta.order || m[1]),
-      level,
-      pass_name: passName,
-      scope: meta.scope || "",
-      changed: (meta.changed || "yes").toLowerCase() !== "no",
-      pipeline: meta.pipeline || "hw",
-    });
+  if (Array.isArray(passMeta) && passMeta.length){
+    for (const pm of passMeta) passes.push(Object.assign({}, pm));
+  } else {
+    for (const fname of passNames){
+      const m = _PASS_RE.exec(fname);
+      const full = await tryText(fname);
+      const {meta} = _readPassHeader(full.split("\n").slice(0, _HEADER_LINES + 2).join("\n"));
+      const level = meta.stage || m[2];
+      const passName = meta.pass || m[3];
+      passes.push({
+        filename: fname,
+        order: +(meta.order || m[1]),
+        level,
+        pass_name: passName,
+        scope: meta.scope || "",
+        changed: (meta.changed || "yes").toLowerCase() !== "no",
+        pipeline: meta.pipeline || "target-ir",
+      });
+    }
   }
   passes.sort((a, b) => a.order - b.order);
 
@@ -3013,7 +3068,7 @@ async function loadHostedRun(slug, updateUrl){
   const base = new URL(`runs/${encodeURIComponent(slug)}/`, document.baseURI).href;
   const store = window.createHttpStore(base);
   const idx = await store.readJson("index.json");
-  const model = await buildModelFromStore(store, idx.files || [], slug);
+  const model = await buildModelFromStore(store, idx.files || [], slug, idx.pass_meta || null);
   _curSlug = slug;
   const sel = document.getElementById("webRunSel");
   if (sel) sel.value = slug;
@@ -3096,9 +3151,10 @@ async function initWeb(){
       const m = await r.json();
       _manifest = m.runs || [];
       if (picker){
+        const _esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
         picker.innerHTML = `<option value="">Select example run…</option>` +
           _manifest.map(item =>
-            `<option value="${item.slug}">${item.title || item.slug} (${item.backend}, ${item.arch || "gpu"})</option>`
+            `<option value="${_esc(item.slug)}">${_esc(item.title || item.slug)} (${_esc(item.backend)}, ${_esc(item.arch || "gpu")})</option>`
           ).join("");
       }
     }

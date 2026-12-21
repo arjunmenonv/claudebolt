@@ -23,7 +23,7 @@ from .collect import STAGE_LABELS, STAGE_ORDER, sort_stages  # noqa: F401  (STAG
 from .pipeline import HARDWARE_PHASES, PHASE_LABELS, PHASES, classify
 
 # `\d{3,}`: a real kernel runs well past 999 passes, and those files must not be dropped
-_PASS_FILE_RE = re.compile(r"^(?P<order>\d{3,})_(?P<level>[a-z0-9]+)_(?P<name>.+)\.(?P<ext>\w+)$")
+_PASS_FILE_RE = re.compile(r"^(?P<order>\d{3,})_(?P<level>[a-z0-9_]+)_(?P<name>.+)\.(?P<ext>\w+)$")
 
 #: lines of ``// Key: value`` header `parse_passes` writes before each body
 _HEADER_LINES = 10
@@ -161,8 +161,7 @@ def _json_for_script(obj: Any) -> str:
     """Serialise for embedding in a ``<script>`` block."""
     return (
         json.dumps(obj, ensure_ascii=False, default=str)
-        .replace("</script>", r"<\/script>")
-        .replace("</Script>", r"<\/Script>")
+        .replace("</", r"<\/")
         .replace("<!--", r"<\u0021--")
     )
 
@@ -658,12 +657,17 @@ const bodyCache = new Map();
 function createHttpStore(baseURI){
   const base = baseURI || document.baseURI;
   const resolveUrl = name => name.split("/").map(encodeURIComponent).join("/");
+  const cache = new Map();
   return {
     async readText(name){
+      if (cache.has(name)) return cache.get(name);
       const url = new URL(resolveUrl(name), base).href;
       const r = await fetch(url);
       if (!r.ok) throw new Error(`${name}: HTTP ${r.status}`);
-      return await r.text();
+      const txt = await r.text();
+      if (cache.size > 60) cache.delete(cache.keys().next().value);
+      cache.set(name, txt);
+      return txt;
     },
     async readJson(name){
       const txt = await this.readText(name);
@@ -807,17 +811,19 @@ function parseLocs(text){
     if (m){
       const path = canonPath(m[1]);
       if (m[1] !== "-") res = {file: path, line: +m[2], col: +m[3], key: path + ":" + m[2]};
-    } else if ((m = /^loc\(callsite\((#loc\w+)\s+at\s+(#loc\w+)\)\)/.exec(rhs))){
+    } else if ((m = /^loc\("([^"]+)"\((#loc\w*)\)\)/.exec(rhs))){
+      res = resolveMlir(m[2], depth + 1);
+    } else if ((m = /^loc\(callsite\((#loc\w*)\s+at\s+(#loc\w*)\)\)/.exec(rhs))){
       const inner = resolveMlir(m[1], depth + 1);
       const outer = resolveMlir(m[2], depth + 1);
       res = inner ? {...inner, rootKey: outer ? (outer.rootKey || outer.key) : inner.key} : outer;
-    } else if ((m = /^#cuda_tile\.di_loc<(#loc\w+)\s+in\s+/.exec(rhs))){
+    } else if ((m = /^#cuda_tile\.di_loc<(#loc\w*)\s+in\s+/.exec(rhs))){
       res = resolveMlir(m[1], depth + 1);
     } else if ((m = /#cuda_tile\.di_loc<[^>]*file\s*=\s*"([^"]+)"[^>]*line\s*=\s*(\d+)(?:[^>]*column\s*=\s*(\d+))?/.exec(rhs))){
       const path = canonPath(m[1]);
       res = {file: path, line: +m[2], col: +(m[3]||0), key: path + ":" + m[2]};
-    } else if ((m = /^loc\(fused(?:\[[^\]]*\])?\[([^\]]+)\]\)/.exec(rhs))){
-      for (const ref of m[1].matchAll(/#loc\w+/g)){
+    } else if ((m = /^loc\(fused(?:<[^>]*>|\[[^\]]*\])?\[([^\]]+)\]\)/.exec(rhs))){
+      for (const ref of m[1].matchAll(/#loc\w*/g)){
         const r = resolveMlir(ref[0], depth + 1);
         if (r){ res = r; break; }
       }
@@ -854,10 +860,20 @@ function lineLocs(lines, locs){
     if (mir) return mir;
     let m = /!dbg !(\d+)/.exec(ln);
     if (m) return locs.get(+m[1]) || null;
-    m = /\bloc\((#loc\w+)\)/.exec(ln);
-    if (m) return locs.get(m[1]) || null;
-    m = /\bloc\("([^"]+)":(\d+):(\d+)\)/.exec(ln);
-    if (m && m[1] !== "-"){
+    // Trailing MLIR loc(#loc...) or inline loc("file":line:col)
+    const locMatches = [...ln.matchAll(/\bloc\((#loc\w*|"[^"]+":\d+:\d+)\)/g)];
+    if (locMatches.length){
+      const tok = locMatches[locMatches.length - 1][1];
+      if (tok.startsWith("#loc")) return locs.get(tok) || null;
+      const fm = /^"([^"]+)":(\d+):(\d+)$/.exec(tok);
+      if (fm && fm[1] !== "-"){
+        const path = canonPath(fm[1]);
+        return {file: path, line: +fm[2], col: +fm[3], key: path + ":" + fm[2]};
+      }
+    }
+    // cuTile Python IR trailing comment: `// /path/file.py:line:col`
+    m = /\s\/\/\s+([^:\s][^:]*):(\d+):(\d+)\s*$/.exec(ln);
+    if (m){
       const path = canonPath(m[1]);
       return {file: path, line: +m[2], col: +m[3], key: path + ":" + m[2]};
     }
@@ -960,8 +976,9 @@ async function renderDiff(){
   const [prevText, curText] = await Promise.all([
     prev ? passBody(prev) : Promise.resolve(""), passBody(cur)]);
   if (token !== diffToken) return;  // a newer selection won
-  const a = prevText.split("\n").slice(0, MAX_RENDER_LINES);
-  const b = curText.split("\n").slice(0, MAX_RENDER_LINES);
+  const fullA = prevText.split("\n"), fullB = curText.split("\n");
+  const a = fullA.slice(0, MAX_RENDER_LINES);
+  const b = fullB.slice(0, MAX_RENDER_LINES);
   const al = lineLocs(a, parseLocs(prevText)), bl = lineLocs(b, parseLocs(curText));
   locFiles = new Set([...al, ...bl].filter(Boolean).map(l => l.file));
   // On a lazy run the source text is not embedded, so the interleave would
@@ -974,16 +991,17 @@ async function renderDiff(){
              .then(() => { if (token === diffToken) renderDiff(); });
     }
   }
-  // An LLVM IR pass printed at function scope carries `!dbg !N` with no
-  // metadata table, and the ids are renumbered every pass, so they cannot be
-  // resolved after the fact.  Say so instead of showing a blank gutter.
-  $("srcNote").innerHTML =
-    (srcFiles.length && !locFiles.size && /!dbg !\d+/.test(curText))
-      ? '<div class="warnbar">no source locations in this pass — LLVM IR is printed ' +
-        'at function scope, which omits the <code>!DILocation</code> table. ' +
-        'Re-run with <code>--module-scope</code> for IR-level correlation; ' +
-        'MIR passes and the Source tab correlate either way.</div>'
-      : "";
+  const notes = [];
+  if (fullB.length > MAX_RENDER_LINES)
+    notes.push(`<div class="warnbar">truncated: showing first ${MAX_RENDER_LINES.toLocaleString()} of ${fullB.length.toLocaleString()} lines</div>`);
+  if (split && (a.length > 4000 || b.length > 4000))
+    notes.push(`<div class="warnbar">pass exceeds 4,000 lines — side-by-side LCS diff highlighting skipped for performance</div>`);
+  if (srcFiles.length && !locFiles.size && /!dbg !\d+/.test(curText))
+    notes.push('<div class="warnbar">no source locations in this pass — LLVM IR is printed ' +
+      'at function scope, which omits the <code>!DILocation</code> table. ' +
+      'Re-run with <code>--module-scope</code> for IR-level correlation; ' +
+      'MIR passes and the Source tab correlate either way.</div>');
+  $("srcNote").innerHTML = notes.join("");
   if (!split){
     $("diff").className = "diff uni";
     $("diff").innerHTML = paneHTML(`After ${cur.pass_name}`, b.map((l,i)=>[l,'',bl[i]]));
@@ -1187,9 +1205,11 @@ function renderSource(){
     // instructions that belong to no row and would otherwise vanish.
     const zero = asmCounts[f.path + ":0"] || 0;
     const total = fileWeight(f);
+    const srcDesc = isNvidiaRun()
+      ? `<code>nvdisasm -gi</code> debug info in <code>stage_final.sass</code>`
+      : `DWARF <code>.loc</code> directives in <code>stage_final.s</code>`;
     el.innerHTML = tabs +
-      `<div class="hint">${total.toLocaleString()} machine instructions from the DWARF ` +
-      `<code>.loc</code> directives in <code>stage_final.s</code>` +
+      `<div class="hint">${total.toLocaleString()} machine instructions from ${srcDesc}` +
       (zero ? `, of which ${zero.toLocaleString()} are compiler-generated (line 0)` : "") +
       `; click a line to pin it in the pass diff` +
       (clipped ? ` &mdash; showing the first ${MAX_RENDER_LINES.toLocaleString()} of ` +
@@ -1397,15 +1417,15 @@ function renderCorrelate(){
       if (rs.value === "") return;
       const r = regions[+rs.value];
       if (r && r.file){
-        pivotToKey(`${canonPath(r.file)}:${r.start_line}`, {scrollSource: true});
-        // Pick first attributed source line in region if start_line is a comment
+        let targetKey = `${canonPath(r.file)}:${r.start_line}`;
         for (let ln = r.start_line; ln <= r.end_line; ln++){
           const k = `${canonPath(r.file)}:${ln}`;
           if ((corrData && corrData.map && corrData.map[k]) || (asmCounts[k] > 0)){
-            pivotToKey(k, {scrollSource: true});
+            targetKey = k;
             break;
           }
         }
+        pivotToKey(targetKey, {scrollSource: true});
       }
     };
     el.querySelectorAll(".ptog").forEach(b => b.onclick = () => {
@@ -1521,7 +1541,7 @@ function bindGenClicks(el, ext){
     }
     const key = srcKeyForGen(ext, n);
     if (key) pivotToKey(key, {scrollSource: true});
-    else showCorrPanes();
+    else { corrCur = null; syncSourceSel(false); showCorrPanes(); }
   });
 }
 
@@ -1906,7 +1926,11 @@ function renderLivenessChart(container, kernel){
   if (!container) return;
   loadSass().then(s => {
     if (!container.isConnected || !s || !s.available || !(s.functions||[]).length) return;
-    const fn = pickDefaultSassFn(s);
+    const fns = s.functions;
+    const fn = fns.find(f => f.name === M.kernel && (f.instrs||[]).length)
+      || fns.find(f => !f.name.startsWith("$__internal") && (f.instrs||[]).length)
+      || fns.find(f => (f.instrs||[]).length)
+      || fns[0];
     const instrs = (fn && fn.instrs) || [];
     if (!instrs.some(ins => ins.live && (ins.live.GPR != null || ins.live.UGPR != null))) return;
     const W = 920, H = 210, pl = 44, pr = 18, pt = 18, pb = 28;
@@ -2263,19 +2287,22 @@ function sassCfgView(bbcfgFn, encBBIds, selBB){
     if (!succ.has(e.src)) succ.set(e.src, []);
     succ.get(e.src).push(e.dst);
   }
+  const indeg = new Map();
+  for (const b of blocks) indeg.set(b.id, 0);
+  for (const [u, vs] of succ) for (const v of vs) indeg.set(v, (indeg.get(v) || 0) + 1);
   const layer = new Map();
-  const entry = blocks[0].id;
-  const q = [entry]; layer.set(entry, 0);
-  while (q.length){
-    const u = q.shift(), lu = layer.get(u);
+  const topoQ = [];
+  for (const b of blocks) if (indeg.get(b.id) === 0){ topoQ.push(b.id); layer.set(b.id, 0); }
+  while (topoQ.length){
+    const u = topoQ.shift(), lu = layer.get(u) || 0;
     for (const v of (succ.get(u) || [])){
-      if (!layer.has(v) || (layer.get(v) < lu + 1 && lu + 1 < blocks.length)){
-        layer.set(v, lu + 1); q.push(v);
-      }
+      if ((layer.get(v) ?? -1) < lu + 1) layer.set(v, lu + 1);
+      indeg.set(v, indeg.get(v) - 1);
+      if (indeg.get(v) === 0) topoQ.push(v);
     }
   }
-  let maxL = Math.max(0, ...layer.values());
-  for (const b of blocks) if (!layer.has(b.id)) layer.set(b.id, ++maxL > blocks.length ? 0 : maxL);
+  const maxL = layer.size ? Math.max(...layer.values()) : 0;
+  for (const b of blocks) if (!layer.has(b.id)) layer.set(b.id, maxL + 1);
   const byL = new Map();
   for (const b of blocks){ const l = layer.get(b.id); if (!byL.has(l)) byL.set(l, []); byL.get(l).push(b); }
   const ls = [...byL.keys()].sort((a,b) => a - b);
@@ -2843,15 +2870,20 @@ function paneSearch(container){
       setTimeout(() => mark.remove(), 1200);
     }
   }
+  const closeSearch = () => {
+    bar.classList.remove("open");
+    if (window.CSS && CSS.highlights) CSS.highlights.delete("pane-find");
+    document.querySelectorAll(".search-cur-mark").forEach(e => e.remove());
+  };
   inp.oninput = doSearch;
   inp.onkeydown = e => {
     if (e.key === "Enter"){ e.shiftKey ? nav(-1) : nav(1); e.preventDefault(); }
-    if (e.key === "Escape"){ bar.classList.remove("open"); e.stopPropagation(); }
+    if (e.key === "Escape"){ closeSearch(); e.stopPropagation(); }
   };
   function nav(dir){ if (!s.hits.length) return; s.cur = (s.cur + dir + s.hits.length) % s.hits.length; scrollToHit(s); }
   bar.querySelector(".prev").onclick = () => nav(-1);
   bar.querySelector(".next").onclick = () => nav(1);
-  bar.querySelector(".close").onclick = () => bar.classList.remove("open");
+  bar.querySelector(".close").onclick = closeSearch;
   inp.focus();
 }
 
@@ -3045,7 +3077,7 @@ function bootViewer(model, store){
   renderText("log", M.compile_log);
 
   const qTab = params.get("tab");
-  const validTab = qTab && document.querySelector(`#mainTabs .tab[data-p="${qTab}"]:not(.hidden)`);
+  const validTab = qTab && document.querySelector(`#mainTabs .tab[data-p="${CSS.escape(qTab)}"]:not(.hidden)`);
   selectTab(validTab ? qTab : (M.passes.length ? "passes" : (M.stages.length ? "stages" : "resources")));
 }
 window.bootViewer = bootViewer;
