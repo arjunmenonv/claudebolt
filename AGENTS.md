@@ -1,6 +1,36 @@
 # AGENTS.md — claudebolt
 
-Godbolt-style IR/assembly explorer for GPU kernels. Point it at a kernel source; it compiles, captures every compiler pass, final GCN assembly, register/occupancy figures, and `llvm-mca` timings, then writes a self-contained `viewer.html`. Design rationale in `DESIGN.md`; usage in `README.md`.
+Godbolt-style IR/assembly explorer for **AMD (HIP, Triton)** and **NVIDIA
+(Triton, cuTile, CuTe-DSL, Triton-TileIR)** GPU kernels. Point it at a kernel
+source; it compiles (offline with no GPU for NVIDIA DSLs), captures compiler
+passes, GCN/PTX/SASS/TileIR stages, register/occupancy figures, SASS control
+bits, BB CFGs, liveness, remarks, and AMD `llvm-mca`/scheduler data, then writes
+a self-contained `viewer.html` (and optionally a static GitHub Pages bundle in
+`docs/`).
+
+See [`README.md`](README.md), [`CONTRIBUTING.md`](CONTRIBUTING.md),
+[`guides/Architecture.md`](guides/Architecture.md),
+[`guides/AddingABackend.md`](guides/AddingABackend.md),
+[`guides/NvidiaBackends.md`](guides/NvidiaBackends.md), and
+[`DESIGN.md`](DESIGN.md).
+
+## Quick commands
+
+```bash
+make test                                              # hermetic unit tests (no GPU/toolchain)
+make check                                             # unit tests + docs/index.html zero-CDN & JS syntax
+make test-cuda                                         # full suite in CUDA 13.5 container (./cuda.sh)
+make serve-web                                         # preview docs/ at http://localhost:8090
+python3 scripts/audit_run.py --strict artifacts/<run>  # cross-tool consistency check on real runs
+```
+
+## Style & workflow guidelines
+
+- Pure Python stdlib only in `claudebolt/` (`dependencies = []`). Follow `.editorconfig` and `[tool.ruff]` (`line-length = 100`, Python 3.11+).
+- Place imports at the top of files unless lazy import is required (backend registry in `backends/__init__.py`).
+- Keep comments concise and focused on *why* (hardware rules, vendor-tool quirks, invariants), not restating obvious code.
+- Never bypass tests or `scripts/audit_run.py --strict`. Capture real tool output under `tests/fixtures/` when adding/changing parsers or backends.
+- Keep `docs/` strictly for the static GitHub Pages web root (`index.html`, `.nojekyll`, `runs/`). Put contributor markdown guides in `guides/`.
 
 ## Architecture (do not break)
 
@@ -12,8 +42,9 @@ Godbolt-style IR/assembly explorer for GPU kernels. Point it at a kernel source;
 ## Environment
 
 - `./dev.sh <cmd>` runs a command in a ROCm container (default image: a ROCm + Composable Kernel image) for the `hip` backend; it mounts the repo into the container and hands file ownership back to the host user on exit. Container name, image and mount paths are overridable via `CLAUDEBOLT_*` environment variables (see the script header).
-- `./triton.sh <cmd>` is a preset over `dev.sh` using a `rocm/pytorch` container (torch + Triton) for the `triton` backend.
-- Default arch is `gfx1201` (RDNA4). The occupancy model in `resources.py` is a documented approximation of the RDNA wavefront/VGPR/SGPR/LDS allocation rules: per-WGP budgets (4 SIMDs, 1536 VGPRs/SIMD, 16-register VGPR/SGPR allocation granule, 512 B LDS granule, 128 KiB LDS, 16 waves/SIMD, wave32), with a workgroup mapped to one WGP. It is a static estimate, not a measured value; keep the limits in `HwLimits` in sync with that documentation.
+- `./triton.sh <cmd>` is a preset over `dev.sh` using a `rocm/pytorch` (torch + Triton) container for the AMD `triton` backend.
+- `./cuda.sh <cmd>` is a preset over `dev.sh` using `torch-ngc2611` (CUDA 13.5, `cuda-tile`, `nvidia-cutlass-dsl`, isolated `/usr/local/bin/python-triton-tileir`) for offline GPU-less NVIDIA compilation. It auto-detects the container's `/workspace` mount instead of hardcoding a host path.
+- Default AMD arch is `gfx1201` (RDNA4). The occupancy model in `resources.py` is a documented approximation of the RDNA wavefront/VGPR/SGPR/LDS allocation rules: per-WGP budgets (4 SIMDs, 1536 VGPRs/SIMD, 16-register VGPR/SGPR allocation granule, 512 B LDS granule, 128 KiB LDS, 16 waves/SIMD, wave32), with a workgroup mapped to one WGP. It is a static estimate, not a measured value; keep the limits in `HwLimits` in sync with that documentation.
 
 ## Key facts
 
@@ -30,10 +61,11 @@ Godbolt-style IR/assembly explorer for GPU kernels. Point it at a kernel source;
 ## Testing
 
 ```bash
-pip install -e '.[test]'         # installs pytest (the `test` extra in pyproject.toml)
+make install                     # pip install -e '.[test]'
 ./dev.sh pytest -q               # full suite, ROCm container
 ./triton.sh pytest -q            # full suite, Triton container
-pytest -q -m "not integration"   # host, no toolchain (fakes the compiler)
+./cuda.sh pytest -q              # full suite, CUDA 13.5 container (offline)
+make check                       # host unit tests + docs/index.html zero-CDN & JS syntax check
 ```
 
 - Unit tests need no GPU/compiler and cover parsers, classifiers, flag resolution, resource/occupancy maths, viewer generation, and both backends' cache/dump handling.

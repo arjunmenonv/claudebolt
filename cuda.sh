@@ -15,7 +15,10 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 export CLAUDEBOLT_CONTAINER="${CLAUDEBOLT_CONTAINER:-torch-ngc2611}"
 export CLAUDEBOLT_IMAGE="${CLAUDEBOLT_IMAGE:-torch-ngc2611:latest}"
-export CLAUDEBOLT_HOST_ROOT="${CLAUDEBOLT_HOST_ROOT:-/Users/vadmear/Documents/work}"
+if [ -z "${CLAUDEBOLT_HOST_ROOT:-}" ]; then
+    DETECTED_ROOT="$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/workspace"}}{{.Source}}{{end}}{{end}}' "$CLAUDEBOLT_CONTAINER" 2>/dev/null || true)"
+    export CLAUDEBOLT_HOST_ROOT="${DETECTED_ROOT:-$(dirname "$HERE")}"
+fi
 export CLAUDEBOLT_PATH="${CLAUDEBOLT_PATH:-/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}"
 
 exec "$HERE/dev.sh" "$@"

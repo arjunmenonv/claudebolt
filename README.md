@@ -108,6 +108,11 @@ running it.
 ## Contents
 
 - [Feature support matrix](#feature-support-matrix)
+- [NVIDIA backends (offline, no GPU required)](#nvidia-backends-offline-no-gpu-required)
+  - [Region markers (`# CLAUDEBOLT-BEGIN` / `# CLAUDEBOLT-END`)](#region-markers-claudebolt-begin--claudebolt-end)
+  - [Caveat on `--debug-tileiras`](#caveat-on---debug-tileiras)
+  - [Cross-tool consistency auditor (`scripts/audit_run.py`)](#cross-tool-consistency-auditor-scriptsaudit_runpy)
+  - [GitHub Pages hosting & blog-post embedding (`arjunmenonv.github.io/claudebolt`)](#github-pages-hosting--blog-post-embedding-arjunmenvgithubioclaudebolt)
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Quick start](#quick-start)
@@ -121,7 +126,7 @@ running it.
 - [Reading the viewer](#reading-the-viewer)
 - [Static assembly statistics](#static-assembly-statistics)
 - [Code structure](#code-structure)
-- [Extending to support Tile IR and CuTe DSL](#extending-to-support-tile-ir-and-cute-dsl)
+- [Contributing & adding a backend](#contributing--adding-a-backend)
 - [Troubleshooting](#troubleshooting)
 - [Development](#development)
 
@@ -132,17 +137,22 @@ running it.
 | Need | Why | Without it |
 |---|---|---|
 | `hipcc` (ROCm) | compiles HIP kernels | the `hip` backend won't work |
-| `triton` + a GPU | compiles Triton kernels | the `triton` backend won't work |
+| `triton` | compiles Triton kernels (AMD or NVIDIA) | the `triton` backend won't work |
+| CUDA toolkit (`nvdisasm`, `cuobjdump`, `ptxas`, `tileiras`) | NVIDIA cubin/SASS, liveness, BB CFG, resources, remarks | NVIDIA analysis/backends unavailable |
+| `cuda-tile` (`cuda.tile`) | compiles cuTile kernels offline | the `cutile` backend won't work |
+| `nvidia-cutlass-dsl` (`cutlass.cute`) | compiles CuTe-DSL kernels offline | the `cute` backend won't work |
+| `triton-tileir` (`ENABLE_TILE=1`) | compiles Triton-TileIR kernels offline | the `triton-tileir` backend won't work |
 | Python 3.11+ | `tomllib` for `claudebolt.toml` | won't start |
-| `llvm-mca` | static cycle estimates | MCA tab says unavailable |
-| `llvm-objdump` | disassembly stage | Disassembly stage missing |
+| `llvm-mca` | AMD static cycle estimates | MCA tab says unavailable |
+| `llvm-objdump` | AMD disassembly stage | Disassembly stage missing |
 | `llvm-cxxfilt` or `c++filt` | demangles kernel names | mangled names shown |
-| an **assertions-enabled** `llc` | machine-scheduler trace (`--debug-machine-scheduler`) | Scheduler tab skipped with a note |
+| an **assertions-enabled** `llc` | AMD machine-scheduler trace (`--debug-machine-scheduler`) | Scheduler tab skipped with a note |
 
 There are no Python dependencies beyond the standard library.
 
-Only *collection* needs a toolchain. Analysis and the viewer need neither ROCm
-nor Triton, so artifacts collected on a GPU box open on a laptop.
+Only *collection* needs a toolchain. Analysis, the local viewer, and the static
+GitHub Pages web app need neither ROCm, CUDA, nor Triton, so artifacts collected
+on a GPU box or container open anywhere.
 
 The toolchains can come from containers, which the wrapper scripts manage
 (see [Development](#development)):
@@ -150,7 +160,8 @@ The toolchains can come from containers, which the wrapper scripts manage
 | Script | Container | Use for |
 |---|---|---|
 | `./dev.sh` | ROCm (`hipcc`) | the `hip` backend |
-| `./triton.sh` | `rocm/pytorch` (torch + Triton) | the `triton` backend |
+| `./triton.sh` | `rocm/pytorch` (torch + Triton) | the `triton` backend (AMD) |
+| `./cuda.sh` | `torch-ngc2611` (CUDA 13.5 + `cuda-tile` + `cutlass-dsl` + `triton-tileir`) | `cutile`, `cute`, `triton-tileir`, NVIDIA `triton` |
 
 ---
 
@@ -395,24 +406,31 @@ At collection time, `--keep` does the same thing and also limits the pass dump:
 
 ```
 artifacts/
-├── latest -> conv_kernel_20260806_121500     relative symlink, updated each run
-└── conv_kernel_20260806_121500/
-    ├── viewer.html            open this
+├── latest -> <run_name>       relative symlink, updated each run
+└── <run_name>/
+    ├── viewer.html            open this (self-contained local viewer)
     ├── COMPILER_PASSES.txt    every pass that ran, in order
-    ├── 004_llvm_<Pass>.ll     per-pass IR, hardware phases only (see below)
+    ├── 004_llvm_<Pass>.ll     per-pass IR (or .mlir / .cutile), hardware phases only
     ├── 1201_mir_<Pass>.mir
-    ├── stage_final.ll         final LLVM IR
-    ├── stage_final.s          final GCN assembly
-    ├── stage_final.disasm     llvm-objdump of the code object
-    ├── stage_final.mca        llvm-mca report
+    ├── stage_final.ll         AMD: final LLVM IR
+    ├── stage_final.s          AMD: final GCN assembly
+    ├── stage_final.disasm     AMD: llvm-objdump of the code object
+    ├── stage_final.mca        AMD: llvm-mca report
+    ├── stage_final.cutile     NVIDIA cuTile: final cuTile IR
+    ├── stage_final.cute       NVIDIA CuTe-DSL: final CuTe MLIR
+    ├── stage_final.tileir     NVIDIA TileIR: final TileIR MLIR
+    ├── stage_final.ptx        NVIDIA: final PTX
+    ├── stage_final.sass       NVIDIA: nvdisasm -c -gi -gp -hex disassembly
     ├── sources/               copies of the sources the debug info names
-    ├── sources.json           source index + per-line instruction counts
-    ├── correlation.json       source <-> LLVM IR <-> GCN line mapping (all directions)
-    ├── resources.json         VGPR/SGPR/LDS/spills + occupancy per kernel
-    ├── mca.json               parsed MCA summary
-    ├── scheduler.json         machine-scheduler SU-DAG + final schedule (--debug-machine-scheduler)
-    ├── run.json               backend, flags, timestamp, IR levels
-    ├── raw_pass_dump.txt      verbatim -print-after-all stderr
+    ├── sources.json           source index + per-line instruction counts + regions
+    ├── correlation.json       3-pane bidirectional line maps (+ ptx_to_sass / sass_to_ptx)
+    ├── resources.json         AMD WGP or NVIDIA SM resources & occupancy per kernel
+    ├── sass.json              NVIDIA: parseCtrl bits, -plr liveness, -bbcfg, regions
+    ├── remarks.json           NVIDIA TileIR: parsed tileiras --remarks=all YAML
+    ├── mca.json               AMD: parsed MCA summary
+    ├── scheduler.json         AMD: machine-scheduler SU-DAG (--debug-machine-scheduler)
+    ├── run.json               backend, flags, timestamp, IR levels, tool_versions
+    ├── raw_pass_dump.txt      verbatim compiler dump (excluded from web zips by default)
     └── compile_log.txt        the compile commands and their output
 ```
 
@@ -445,8 +463,8 @@ run without recompiling, or if you care about the functions that
 --source PATH            kernel source to analyse                (required)
 --config PATH            claudebolt.toml
 --compile-commands PATH  compile_commands.json
---backend NAME           hip (default) or triton
---arch gfx1201           override the GPU arch
+--backend NAME           hip (default), triton, cutile, cute, or triton-tileir
+--arch ARCH              override the GPU arch (e.g. gfx1201, sm_100a)
 --std c++17              override the C++ standard
 --opt -O3                override the optimisation level
 -I DIR / -D NAME=VAL     extra includes / defines (repeatable)
@@ -466,7 +484,9 @@ run without recompiling, or if you care about the functions that
 --no-mca --no-disasm --no-passes --no-viewer
 --max-dump-mb 512        cap the streamed pass dump
 --timeout 900            per-compile timeout
---debug-machine-scheduler  add the Scheduler tab (needs an assertions llc)
+--debug-tileiras PATH    opt-in older tileiras for --print-before-all (host callback LLVM only)
+--min-tileiras-match F   opcode-match threshold for --debug-tileiras verification
+--debug-machine-scheduler  add the AMD Scheduler tab (needs an assertions llc)
 --sched-llc PATH         the assertions llc to use for the above
 --require-matching-llc   skip the Scheduler tab unless the debug llc has the
                          same LLVM major version as the compiler
@@ -553,13 +573,14 @@ python3 -m claudebolt.scheduler artifacts/<run> --llc /path/to/assertions/llc
 
 | Tab | Shows |
 |---|---|
-| **Passes** | Every saved pass; click one to diff it against the previous. Filter by IR level, pipeline phase, or name. |
-| **Stages** | Final `.ll`, `.s`, disassembly and MCA report. |
-| **Source** | Your source with a per-line count of the GCN instructions attributed to it. |
-| **Correlate** | Source, LLVM IR and GCN side by side, linked in every direction. Click a line in *any* pane — source, IR or GCN — and the other two highlight the lines that correspond to it (Nsight/Compiler-Explorer style). Reverse directions need the full IR/GCN, so pick a kernel on a multi-variant run. Drag the dividers to resize the panes, and use the *panes* toggles to hide any you don't need. |
-| **MCA** | Static throughput, port pressure, per-instruction cycles. When the source marks several `# LLVM-MCA-BEGIN` regions, a region selector switches between them. |
-| **Scheduler** | The LLVM machine scheduler's view of the marked mainloop: the final in-order schedule with per-node latency / depth / **height** (critical-path distance) and register-pressure deltas, the DAG dependency edges, and the pick-by-pick decision log (ready queue → candidates → choice). A *copy .dot* button exports the DAG for Graphviz. Opt-in via `--debug-machine-scheduler`. |
-| **Resources** | VGPR/AGPR/SGPR, LDS, scratch, spills and occupancy per kernel. |
+| **Passes** | Every saved pass across LLVM, MIR, cuTile, CuTe MLIR, NVGPU, NVVM, TTIR, and TileIR; click one to diff against the previous. Resolves both LLVM `!DILocation` and MLIR `#loc` / `#cuda_tile.di_loc` for source interleaving (`c`). |
+| **Stages** | Final stage artifacts (AMD: `.ll`, `.s`, `.disasm`, `.mca`; NVIDIA: `.cutile`/`.cute`/`.ttir`, `.tileir`, `.ptx`, `.sass`) with per-kernel variant filtering. |
+| **Source** | Your source with a per-line count of the machine instructions attributed to it. |
+| **Correlate** | Dynamic 3-pane bidirectional view (`Source ↔ LLVM IR ↔ GCN`, `Source ↔ PTX ↔ SASS` with direct `nvdisasm -gp` PTX↔SASS pivot, or `Source ↔ TileIR ↔ SASS`) plus marked-region quick-jump dropdown. Drag dividers to resize or toggle panes. |
+| **SASS Control** | *(NVIDIA)* Decoded Triton MIT `parseCtrl` control bits (`stall`, `yld`, `wrtdb`, `readb`, `watdb`), same-BB barrier click highlighting (`Wr`/`Rd`/`Wait`), `# CLAUDEBOLT-BEGIN/-END` region filter (**Enclosing BB(s)** vs **Attributed only** + exact coverage badge), class/BB/barrier/stall filters, click-to-Correlate links, and inline SVG **`nvdisasm` BB CFG** with `copy .dot` / `save SVG`. |
+| **MCA** | *(AMD)* Static throughput, port pressure, per-instruction cycles, and region selector. |
+| **Scheduler** | *(AMD, opt-in)* LLVM machine scheduler SU-DAG, latency/depth/height, register-pressure deltas, decision log, inline SVG graph, and `copy .dot`. |
+| **Resources** | AMD WGP (`VGPR`/`AGPR`/`SGPR`/`LDS`) or NVIDIA SM (`regs`, `peak_live_gpr`/`ugpr`, `shared`, `spills`, occupancy) tables, plus NVIDIA inline SVG **Live Register Pressure Profile** (`nvdisasm -plr -lrm=narrow`) and filterable **TileIR Optimization Remarks** (`tileiras --remarks=all`). |
 | **Pass table** | `COMPILER_PASSES.txt`, including passes whose bodies were skipped. |
 | **Compile log** | The exact commands claudebolt ran. |
 
@@ -629,25 +650,35 @@ splits cleanly into a **collection** half (needs the toolchain) and an
 and the on-disk artifact layout. Adding a compiler means writing one `Backend`;
 nothing downstream changes.
 
-```
+```text
 claudebolt/
-├── cli.py            argument parsing; the `python3 -m claudebolt` entry point
-├── collect.py        drives a Backend, writes the artifact directory + symlink
+├── cli.py              argument parsing; the `python3 -m claudebolt` entry point
+├── collect.py          drives a Backend, writes the artifact directory + symlink
 ├── backends/
-│   ├── base.py       the Backend ABC + the Opts / RawDumps dataclasses
-│   ├── hip_llvm.py   hipcc: flag resolution, -print-after-all, objdump, mca
-│   └── triton.py     runs a Triton script in a subprocess, reads its cache
-├── parse_passes.py   split a raw pass dump into NNN_<level>_<pass>.<ext> files
-├── pipeline.py       classify a pass as frontend/middle/target-ir/isel/codegen
-├── resources.py      parse .amdgpu_metadata → VGPR/SGPR/LDS + occupancy model
-├── mca.py            run + parse llvm-mca (with graceful "unavailable" paths)
-├── scheduler.py      parse llc's -debug-only=machine-scheduler trace into scheduler.json
-├── prune.py          slice a run's artifacts down to a subset of kernel instantiations
-├── debuginfo.py      source ↔ IR ↔ assembly correlation from line tables
-├── viewer.py         render the self-contained viewer.html (inlined CSS/JS)
-└── serve.py          no-cache static server rooted at artifacts/
+│   ├── base.py         the Backend ABC + Opts / RawDumps dataclasses
+│   ├── __init__.py     lazy registry of all 5 backends
+│   ├── hip_llvm.py     hipcc: flag resolution, -print-after-all, objdump, mca
+│   ├── triton.py       Triton subprocess runner (AMD, NVIDIA, Triton-TileIR)
+│   ├── cutile.py       cuTile (cuda.tile) subprocess shim + TileIR + tileiras
+│   ├── cute_dsl.py     CuTe-DSL (cutlass.cute) clone-based stepped MLIR PassManager
+│   └── nvidia_tools.py shared nvdisasm / cuobjdump / tileiras runner
+├── parse_passes.py     split a raw pass dump into NNN_<level>_<pass>.<ext> files
+├── pipeline.py         classify a pass as frontend/middle/target-ir/isel/codegen
+├── resources.py        AMD .amdgpu_metadata (WGP) + NVIDIA cuobjdump/ptxas (SM) models
+├── sass.py             Triton MIT parseCtrl, nvdisasm (-gi/-plr/-bbcfg/json), remarks, regions
+├── mca.py              run + parse llvm-mca (AMD, graceful unavailable path)
+├── scheduler.py        parse llc -debug-only=machine-scheduler trace (AMD)
+├── prune.py            slice a run's artifacts down to a subset of kernel instantiations
+├── debuginfo.py        source ↔ IR/PTX/TileIR ↔ GCN/SASS correlation + region markers
+├── viewer.py           single-source-of-truth HTML/CSS/JS renderer (ArtifactStore)
+├── web.py              portable .zip exporter + static GitHub Pages builder (docs/)
+└── serve.py            no-cache static server rooted at artifacts/
 scripts/
-└── amdgpu_asm_stats.py   static basic-block / branch / MMA-interleaving stats for AMDGPU asm
+├── audit_run.py        pure-stdlib cross-tool consistency auditor (--strict)
+└── amdgpu_asm_stats.py static basic-block / branch / MMA-interleaving stats for AMDGPU asm
+guides/                 contributor & architecture guides (kept outside GitHub Pages docs/)
+docs/                   generated static GitHub Pages site (`docs/index.html` + `docs/runs/`)
+examples/               sample kernels and configs (see examples/README.md)
 ```
 
 **The contract between the halves** lives in `backends/base.py`:
@@ -682,58 +713,16 @@ what a Triton compile emits.
 
 ---
 
-## Extending to support Tile IR and CuTe DSL
+## Contributing & adding a backend
 
-**cuTile** (`cuda.tile`) and the **CuTe DSL** (`cutlass.cute`) are Python-driven,
-MLIR-based JIT compilers targeting NVIDIA GPUs. They are **not supported yet**;
-this section describes how a contributor would add them. Read
-[`DESIGN.md`](DESIGN.md) §5 first for the `Backend` contract.
+Contributions are welcome! See:
 
-Architecturally these frontends are much closer to the Triton backend than to
-the HIP one: there is no compiler *binary* to invoke, so the pattern is to run
-the user's Python in a subprocess with dump switches on, then read the IR back
-out. `backends/triton.py` is the template to copy.
-
-### What already generalises
-
-- **`parse_passes` handles the markers.** MLIR-based compilers dump MLIR
-  (`// IR Dump Before …`) and, at the end, LLVM (`*** IR Dump After …`). The
-  existing `mlir` and `mixed` formats parse both.
-- **The `mixed` split logic** (`_dialect_runs` / `_pair_blocks`) already copes
-  with MLIR being *Before*-only while LLVM is *After*-only.
-- **`pipeline.classify`** already maps `tileir` to target-ir. A new dialect needs
-  an entry in `_LEVEL_PHASE`.
-- **The viewer, collect, serve and debuginfo layers are backend-agnostic.** A new
-  level shows up as a filter chip once it appears in `ir_levels` and
-  `LEVEL_LABELS`.
-- **`tileir`** is already listed in `parse_passes.DEFAULT_LEVEL_EXT`,
-  `collect.STAGE_LABELS/STAGE_ORDER`, `pipeline`, and `viewer.LEVEL_LABELS`.
-
-### The hooks to fill in (per backend)
-
-1. **A new `Backend` subclass** in `backends/`, registered in
-   `backends/__init__.py` `_REGISTRY`. Keep the import lazy so the analysis host
-   never imports the toolchain.
-2. **`ir_levels`, `level_ext`, `pass_dump_format`** class attributes, describing
-   the dialect chain the DSL prints.
-3. **A `level_classifier`** (see `triton.classify_levels`) that walks the pass
-   list and labels each MLIR pass with the dialect it *produces*, keyed off the
-   conversion-pass boundaries.
-4. **A dump environment** (see `triton.dump_env`): the env vars that make the
-   compiler print every pass and keep line info, plus a private cache and an
-   "always compile" switch so a warm cache does not yield an empty timeline.
-   Take the variable names from the DSL's documentation.
-5. **Resource parsing.** This part does not carry over: `resources.py` reads AMD
-   `.amdgpu_metadata`. NVIDIA targets lower to PTX/cubin, so registers, spills
-   and shared memory come from `ptxas -v` or `nvdisasm`. Write an NVIDIA
-   analogue of `parse_amdgpu_metadata`; the occupancy model is SM-based rather
-   than WGP-based, so it is a fresh derivation.
-
-### Test discipline
-
-Capture one real dump per backend as a fixture and unit-test the classifier
-against it, as `tests/test_parse_passes.py` does for the Triton `mixed` dump.
-Do not add a code path you cannot test against real output.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — dev loop, architecture rules, fixture & test discipline
+- [`guides/Architecture.md`](guides/Architecture.md) — data flow, module map, `ArtifactStore`, artifact layout
+- [`guides/AddingABackend.md`](guides/AddingABackend.md) — step-by-step checklist for adding a new compiler or DSL backend
+- [`guides/NvidiaBackends.md`](guides/NvidiaBackends.md) — cuTile, CuTe-DSL, Triton-TileIR, markers, and vendor-tool quirks
+- [`examples/README.md`](examples/README.md) — index of all sample kernels and commands
+- [`DESIGN.md`](DESIGN.md) — v1 design record and v2 NVIDIA/web architecture summary
 
 ---
 
@@ -745,15 +734,27 @@ was missing. Fastest fix is usually `--config examples/conv_hip.toml` adapted
 to your include paths.
 
 **Viewer tabs are empty, browser console shows failed fetches**
-A large run being opened over `file://`. Serve it over HTTP instead.
+A large run being opened over `file://`. Serve it over HTTP with `make serve`
+(`python3 -m claudebolt.serve 8089`), or export a `.zip` and drop it into
+`docs/index.html` (`make serve-web`).
+
+**`triton-tileir` cannot find `triton_tileir` / `ENABLE_TILE`**
+Set `CLAUDEBOLT_TRITON_PYTHON=/usr/local/bin/python-triton-tileir` (inside
+`./cuda.sh`).
+
+**`--debug-tileiras` prints only host LLVM IR (`@__CUDA_TILEIR_FUNC_ON_ARGUMENTS_CHANGE`)**
+Expected on older `tileiras` (`13.1`/`13.2`) wheels. CUDA 13.5 `tileiras`
+removed `--print-before-all` and exposes `--remarks=all --remark-format=yaml`
+instead (captured automatically in `remarks.json`).
 
 **`no .amdgpu_metadata` in Resources**
 The compile produced no code object — check the Compile log tab; the build
 probably failed.
 
 **Source or Correlate tab says there is no debug info**
-The kernel was built without `-g`. claudebolt adds line-table flags itself,
-but a `compile_commands.json` entry that strips them can defeat it.
+The kernel was built without `-g` / `--lineinfo`. claudebolt adds line-table
+flags itself, but a `compile_commands.json` entry that strips them can defeat
+it.
 
 **MCA tab unavailable**
 `llvm-mca` is not on `PATH`. `run.sh` adds `/opt/rocm/lib/llvm/bin` and
@@ -768,34 +769,33 @@ falls back to the raw symbol.
 ## Development
 
 ```bash
+make help                        # list all targets
+make install                     # editable install with pytest
+make test                        # unit tests on host (no GPU/toolchain)
+make check                       # unit tests + docs/index.html zero-CDN & JS syntax checks
+make serve-web                   # preview docs/ at http://localhost:8090
 ./dev.sh pytest -q               # full suite, in the ROCm container
 ./triton.sh pytest -q            # full suite, in the Triton container
-pytest -q                        # unit tests, on the host (no toolchain)
-pytest -q -m "not integration"   # skip anything needing a compiler
+./cuda.sh pytest -q              # full suite, in the CUDA 13.5 container (offline)
 ```
 
 The unit tests need no GPU or compiler and cover the parsers, classifiers,
-flag resolution, resource/occupancy maths, viewer generation and both
-backends' cache/dump handling (the toolchain is faked). Only the
-`integration`-marked tests shell out to a real `hipcc`/Triton.
+flag resolution, resource/occupancy maths, SASS control-bit decoding, viewer
+generation, web `.zip` exporter, and backend cache/dump handling. Only
+`integration`-marked tests shell out to real compilers (`hipcc`, Triton,
+`cuda.tile`, `cutlass.cute`, `nvdisasm`).
 
-`dev.sh` creates or starts a ROCm container, mounts the host tree into it, runs
-your command there, and hands file ownership back to you on exit. `triton.sh`
-is the same wrapper pointed at a `rocm/pytorch` (torch + Triton) container.
-Both are configured through environment variables:
+`dev.sh`, `triton.sh`, and `cuda.sh` manage Docker containers, mount the host
+tree at `/workspace`, run your command, and hand file ownership back on exit.
+Override defaults via environment variables:
 
 | Variable | Meaning |
 |---|---|
 | `CLAUDEBOLT_CONTAINER` | name of the container to create or reuse |
 | `CLAUDEBOLT_IMAGE` | Docker image the container is created from |
 | `CLAUDEBOLT_HOST_ROOT` | host directory mounted into the container |
-| `CLAUDEBOLT_PATH` | `PATH` inside the container (Python and LLVM tool locations differ between images) |
+| `CLAUDEBOLT_PATH` | `PATH` inside the container |
+| `CLAUDEBOLT_TRITON_PYTHON` | Python executable for `triton-tileir` |
 
-See the header of each script for the defaults.
-
-Adding a backend means implementing the `Backend` ABC in
-`claudebolt/backends/base.py` and registering it in `backends/__init__.py`.
-Nothing in `collect.py` or `viewer.py` knows about hipcc — they consume only
-the `RawDumps` contract. See
-[Extending to support Tile IR and CuTe DSL](#extending-to-support-tile-ir-and-cute-dsl)
+See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`guides/AddingABackend.md`](guides/AddingABackend.md) for contributor guidelines and backend extension instructions.
 for a contributor guide.

@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+    branches: ["main", "master"]
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install claudebolt (test extra)
+        run: python -m pip install -e '.[test]'
+
+      - name: Run unit tests
+        run: pytest -q -m "not integration"
+
+      - name: Validate static web viewer (zero-CDN + JS syntax)
+        run: |
+          python -c 'import pathlib, re; h = pathlib.Path("docs/index.html").read_text(); assert "cdn" not in h.lower(); bad = [m.group(1) for m in re.finditer(r"(?:src|href)=\"([^\"]*)\"", h) if m.group(1).startswith(("http://", "https://", "//"))]; assert not bad, bad'
+          node -e 'const fs=require("fs"),vm=require("vm");const h=fs.readFileSync("docs/index.html","utf8");[...h.matchAll(/<script>([\s\S]*?)<\/script>/g)].forEach((m,i)=>new vm.Script(m[1],{filename:`docs_script_${i}.js`}));'

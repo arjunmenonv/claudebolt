@@ -1,15 +1,10 @@
 # Claudebolt — Design Document
 
-> Status: **implemented** for the HIP/LLVM and Triton backends. This document
-> is the design record. Tile IR / cuTile / CuTe DSL backends are future work
-> and are **not** supported today; they are described here only as the intended
-> consumers of the backend abstraction.
->
-> Beyond the original plan, the Triton backend runs the kernel script in a
-> subprocess and reads its cache rather than driving a binary; the pass parser
-> has a `mixed` mode for dumps that carry an MLIR pipeline followed by LLVM's;
-> and a source <-> IR <-> assembly correlation view was added. The milestones in
-> §8 are historical.
+> Status: **implemented** for AMD (`hip`, `triton`) and NVIDIA (`triton`,
+> `cutile`, `cute`, `triton-tileir`), including vendor-deterministic SASS
+> analysis, TileIR remarks, and a static GitHub Pages viewer (`docs/`). §§1–10
+> remain the original v1 design record; **§11** summarizes the v2 architecture
+> and empirical findings.
 
 ---
 
@@ -344,3 +339,55 @@ Run: `pytest -m "not integration"` (dev laptop) / `pytest` (in container).
   changes.
 - Keep fixtures tiny and real (captured from actual tool output once), so unit
   tests need neither a GPU nor multi-MB dumps.
+
+---
+
+## 11. v2 Architecture: NVIDIA Frontends, SASS Analysis & Static Web Viewer
+
+The v2 extension keeps the exact two-half architecture (toolchain collection vs.
+pure-stdlib analysis/viewer/web) while adding offline NVIDIA GPU-less support:
+
+- **New backends** (all lazily registered in `claudebolt/backends/__init__.py`):
+  - `cutile` (`backends/cutile.py`): captures cuTile's 11 `_transform_ir` passes
+    plus `LowerToTileIR`, runs `tileiras --lineinfo --remarks=all`.
+  - `cute` (`backends/cute_dsl.py`): release `nvidia-cutlass-dsl` wheels
+    suppress C++ `PassManager.enable_ir_printing()`, so the shim steps a cloned
+    `ir.Module` through the expanded pass list while running untouched
+    `orig_compile` on the real module for bit-identical `.ptx` / `.cubin`.
+  - `triton-tileir` (`backends/triton.py`): runs with `ENABLE_TILE=1` via
+    `$CLAUDEBOLT_TRITON_PYTHON`. Standard `triton` also supports NVIDIA SASS.
+- **Vendor-deterministic SASS & resources** (`sass.py`, `resources.py`,
+  `backends/nvidia_tools.py`):
+  - Ports Triton's MIT `disasm.py` `parseCtrl` verbatim (`stall`, `yld`,
+    `wrtdb`, `readb`, `watdb`); stores `lo64`/`hi64` as 16-digit hex strings to
+    avoid JS IEEE-754 precision loss above bit 53. No speculative encoding bits,
+    custom operand DAGs, or fabricated pre-RA `ptxas` traces.
+  - Because `nvdisasm -plr` silently ignores `-g`, `-gi`, and `-gp`,
+    `nvidia_tools.analyze_cubin()` runs four separate `nvdisasm` commands
+    (`-c -gi -gp -hex`, `-c -plr -lrm=narrow`, `-c -bbcfg -poff`,
+    `--emit-json --annotate`) plus `cuobjdump -res-usage`, joining by
+    `(function, pc)`.
+  - Production CUDA 13.5 `tileiras` removed `--print-before-all` and added
+    `--remarks=all --remark-format=yaml`. Older `13.1`/`13.2` wheels still accept
+    `--print-before-all` but empirically emit only the host-side callback LLVM
+    module (`@__CUDA_TILEIR_FUNC_ON_ARGUMENTS_CHANGE`), so `--debug-tileiras` is
+    opt-in and non-fatal.
+- **Region markers** (`debuginfo.py`, `sass.py`): custom AST compilers in cuTile
+  and Triton reject Python context managers (`with mca.analysis:`). Instead,
+  comment markers (`# CLAUDEBOLT-BEGIN <name>` / `# CLAUDEBOLT-END <name>`, plus
+  `# LLVM-MCA-BEGIN`/`-END` aliases) propagate via debug info (`#loc` → `.loc`
+  → `nvdisasm -gi`) into `sass.json` `regions` with exact enclosing-BB coverage
+  (`total = attributed + line0 + other`).
+- **Single-source-of-truth viewer & GitHub Pages** (`viewer.py`, `web.py`):
+  - `viewer.py` introduces `ArtifactStore` (`Inline` / `HttpStore` / `ZipStore`)
+    and `bootViewer(model, store)`.
+  - `web.py` reuses `viewer._CSS`, `viewer._JS`, and `render_app_body()` verbatim
+    to build `docs/` (`index.html`, `.nojekyll`, `runs/manifest.json`) and
+    export portable pruned `.zip` bundles decoded client-side via browser-native
+    `DecompressionStream('deflate-raw')`. Blog posts embed runs with
+    `?run=<slug>&tab=<tab>&embed=1`.
+- **Verification** (`scripts/audit_run.py`): cross-checks `resources.json` vs
+  raw `cuobjdump -res-usage`, `sass.json` vs `nvdisasm --emit-json`, exact BB
+  coverage sums, correlation index bounds, and zero external URLs in
+  `viewer.html`. See [`guides/Architecture.md`](guides/Architecture.md) and
+  [`guides/NvidiaBackends.md`](guides/NvidiaBackends.md).

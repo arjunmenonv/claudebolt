@@ -5,10 +5,14 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "claudebolt"
 dynamic = ["version"]
-description = "Godbolt-style IR and assembly explorer for GPU programming languages and DSLs (HIP, Triton): per-pass compiler dumps, GCN assembly, resource/occupancy figures and llvm-mca timings in a self-contained HTML viewer."
+description = "Godbolt-style IR and assembly explorer for GPU compilers and DSLs (HIP, Triton, cuTile, CuTe-DSL, Triton-TileIR): per-pass IR diffs, GCN/PTX/SASS/TileIR stages, SASS control bits, BB CFG, register liveness, optimization remarks, and a self-contained web viewer."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = []
+
+[project.urls]
+Homepage = "https://arjunmenonv.github.io/claudebolt/"
+Repository = "https://github.com/arjunmenonv/claudebolt"
 
 [project.optional-dependencies]
 test = ["pytest"]
@@ -22,3 +26,7 @@ version = { attr = "claudebolt.__version__" }
 [tool.setuptools.packages.find]
 include = ["claudebolt*"]
 exclude = ["scripts*", "tests*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
