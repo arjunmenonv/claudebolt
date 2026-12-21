@@ -143,8 +143,16 @@ function _normZipName(name){
   return String(name || "").replace(/\\/g, "/").replace(/^\.\//, "");
 }
 
+function _isJunkZipEntry(name){
+  if (!name || name.endsWith("/")) return true;
+  if (name.startsWith("__MACOSX/")) return true;
+  const base = name.slice(name.lastIndexOf("/") + 1);
+  if (base === ".DS_Store" || base.startsWith("._")) return true;
+  return false;
+}
+
 function _stripCommonPrefix(names){
-  const files = names.filter(n => n && !n.endsWith("/"));
+  const files = names.filter(n => !_isJunkZipEntry(n));
   if (!files.length) return "";
   const firstSlash = files[0].indexOf("/");
   if (firstSlash < 0) return "";
@@ -197,7 +205,7 @@ async function openZipStore(arrayBuffer){
     if (cdOff + 46 + nameLen > u8.length) throw new Error("Corrupt ZIP entry name");
     const name = _normZipName(_dec.decode(u8.subarray(cdOff + 46, cdOff + 46 + nameLen)));
     cdOff += 46 + nameLen + extraLen + commentLen;
-    if (!name.endsWith("/")) rawEntries.push({name, method, compSize, localOff});
+    if (!_isJunkZipEntry(name)) rawEntries.push({name, method, compSize, localOff});
   }
   const prefix = _stripCommonPrefix(rawEntries.map(e => e.name));
   const entries = new Map();
