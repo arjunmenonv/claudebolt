@@ -10,6 +10,9 @@ __all__ = ["Backend", "Opts", "RawDumps", "ClaudeboltError", "get_backend", "bac
 _REGISTRY: dict[str, tuple[str, str]] = {
     "hip": ("claudebolt.backends.hip_llvm", "HipLlvmBackend"),
     "triton": ("claudebolt.backends.triton", "TritonBackend"),
+    "triton-tileir": ("claudebolt.backends.triton", "TritonTileIrBackend"),
+    "cutile": ("claudebolt.backends.cutile", "CuTileBackend"),
+    "cute": ("claudebolt.backends.cute_dsl", "CuteDslBackend"),
 }
 
 

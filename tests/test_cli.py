@@ -37,6 +37,8 @@ def test_cli_arg_parsing_defaults():
     # module-scope printing is opt-in: it multiplies the dump size
     assert opts.backend_options["module_scope"] is False
     assert opts.backend_options["max_dump_bytes"] is None
+    assert opts.backend_options["debug_tileiras"] is None
+    assert opts.backend_options["min_tileiras_match"] == 0.0
 
 
 def test_cli_arg_parsing_full():
@@ -56,6 +58,8 @@ def test_cli_arg_parsing_full():
             "--module-scope",
             "--max-dump-mb", "64",
             "--block-threads", "256",
+            "--debug-tileiras", "/opt/bin/tileiras-debug",
+            "--min-tileiras-match", "0.85",
         ]
     )
     assert args.backend == "triton"
@@ -73,6 +77,8 @@ def test_cli_arg_parsing_full():
         "module_scope": True,
         "block_threads": 256,
         "max_dump_bytes": 64 * 1024 * 1024,
+        "debug_tileiras": "/opt/bin/tileiras-debug",
+        "min_tileiras_match": 0.85,
     }
 
 
@@ -98,8 +104,8 @@ def test_unknown_backend_gives_a_clear_error_from_the_registry():
     assert "hip" in str(exc.value)
 
 
-def test_backend_registry_lists_both_backends():
-    assert backend_names() == ["hip", "triton"]
+def test_backend_registry_lists_all_backends():
+    assert backend_names() == ["cute", "cutile", "hip", "triton", "triton-tileir"]
     assert get_backend("hip").name == "hip"
 
 

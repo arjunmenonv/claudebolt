@@ -41,17 +41,25 @@ from .base import Backend, ClaudeboltError, Opts, RawDumps
 _STAGE_EXTS = ("ttir", "ttgir", "tileir", "llir", "amdgcn", "ptx")
 
 #: cache files that are compiled output rather than IR
-_BINARY_EXTS = ("hsaco", "cubin", "so")
+_BINARY_EXTS = ("hsaco", "cubin", "so", "bytecode")
 
 #: IR levels this backend reports to the viewer.  A Triton compile runs an MLIR
 #: pipeline *and* then LLVM's, so the LLVM-side levels belong here too.
 IR_LEVELS = ["ttir", "ttgir", "llir", "llvm", "mir"]
 
-#: Which Triton stage becomes which claudebolt "final stage" artifact.  The
-#: machine-code stage is stored as ``s`` so it lands in the same slot the HIP
-#: backend uses, which is what lets `resources` and the source correlation work
-#: on it unchanged.
-_STAGE_TO_ARTIFACT = {"ttir": "ttir", "ttgir": "ttgir", "llir": "ll", "amdgcn": "s", "ptx": "s"}
+#: Which Triton stage becomes which claudebolt "final stage" artifact.  On AMD
+#: the machine-code stage is stored as ``s`` so it lands in the same slot the
+#: HIP backend uses, which is what lets `resources` and the source correlation
+#: work on it unchanged.  NVIDIA keeps ``ptx`` in its own slot so `collect.py`
+#: and `debuginfo.py` don't mistake PTX for GCN assembly.
+_STAGE_TO_ARTIFACT = {
+    "ttir": "ttir",
+    "ttgir": "ttgir",
+    "tileir": "tileir",
+    "llir": "ll",
+    "amdgcn": "s",
+    "ptx": "ptx",
+}
 
 
 # --------------------------------------------------------------------------
@@ -95,11 +103,13 @@ class CachedKernel:
     name: str
     stages: dict[str, str] = field(default_factory=dict)  # ext -> text
     metadata: dict[str, Any] = field(default_factory=dict)
+    cubin_path: Path | None = None
+    bytecode_path: Path | None = None
 
     @property
     def weight(self) -> int:
         """How much IR this kernel produced; used to pick the main one."""
-        return sum(len(v) for v in self.stages.values())
+        return sum(len(v) for v in self.stages.values()) + (1 if self.cubin_path else 0)
 
 
 def discover_kernels(cache_dir: Path | str) -> list[CachedKernel]:
@@ -130,6 +140,10 @@ def discover_kernels(cache_dir: Path | str) -> list[CachedKernel]:
         k = found.setdefault(stem, CachedKernel(name=stem))
         if ext in _STAGE_EXTS:
             k.stages[ext] = path.read_text(errors="replace")
+        elif ext == "cubin":
+            k.cubin_path = path
+        elif ext == "bytecode":
+            k.bytecode_path = path
         elif ext == "json":
             try:
                 data = json.loads(path.read_text())
@@ -138,7 +152,7 @@ def discover_kernels(cache_dir: Path | str) -> list[CachedKernel]:
             if isinstance(data, dict):
                 k.metadata.update(data)
 
-    return [k for k in found.values() if k.stages]
+    return [k for k in found.values() if k.stages or k.cubin_path or k.bytecode_path]
 
 
 def select_kernel(kernels: list[CachedKernel], want: str | None = None) -> CachedKernel:
@@ -171,6 +185,7 @@ def select_kernel(kernels: list[CachedKernel], want: str | None = None) -> Cache
 # ttgir -> llir boundary, which really is `convert-triton-{amd,}gpu-to-llvm`.
 _TO_TTGIR = re.compile(r"convert-triton-to-tritongpu|convert-to-ttgpuir", re.I)
 _TO_LLIR = re.compile(r"convert-triton-\w*gpu-to-llvm|tritongpu-to-llvm", re.I)
+_TO_TILEIR = re.compile(r"convert-triton-to-cuda-tile|rewrite-assume-with-cuda-tile", re.I)
 
 
 def classify_levels(entries: list) -> None:
@@ -193,6 +208,8 @@ def classify_levels(entries: list) -> None:
             level = "llir"
         elif level == "ttir" and _TO_TTGIR.search(text):
             level = "ttgir"
+        elif level == "ttir" and _TO_TILEIR.search(text):
+            level = "tileir"
         e.level = level
 
 
@@ -312,6 +329,9 @@ class TritonBackend(Backend):
 
     # -- internals ------------------------------------------------------
 
+    def _env(self, cache_dir: Path) -> dict[str, str]:
+        return dump_env(cache_dir)
+
     def _run_script(self, script: Path, opts: Opts, cache_dir: Path):
         argv = [self._python(), str(script), *opts.extra_flags]
         log = [f"$ {' '.join(argv)}", f"# TRITON_CACHE_DIR={cache_dir}"]
@@ -319,7 +339,7 @@ class TritonBackend(Backend):
             proc = subprocess.run(
                 argv,
                 cwd=str(script.parent),
-                env=dump_env(cache_dir),
+                env=self._env(cache_dir),
                 capture_output=True,
                 text=True,
                 errors="replace",
@@ -345,6 +365,53 @@ class TritonBackend(Backend):
             if slot and text.strip():
                 stages[slot] = text
 
+        meta = kernel.metadata
+        is_nvidia = "amdgcn" not in kernel.stages and (
+            kernel.cubin_path is not None or "ptx" in kernel.stages
+        )
+        sass_artifact: dict[str, Any] | None = None
+        tool_versions: dict[str, str] = {}
+
+        if is_nvidia:
+            block_threads = opts.backend_options.get("block_threads")
+            if block_threads is None and meta.get("num_warps"):
+                block_threads = int(meta["num_warps"]) * int(meta.get("warp_size") or 32)
+
+            if kernel.cubin_path is not None:
+                from .. import debuginfo as debuginfo_mod
+                from . import nvidia_tools
+
+                try:
+                    script_text = script.read_text(errors="replace")
+                except OSError:
+                    script_text = ""
+                source_regions = (
+                    debuginfo_mod.parse_source_regions(script_text, str(script))
+                    if script_text
+                    else None
+                )
+                nv_stages, resources, sass_artifact, tool_versions = nvidia_tools.analyze_cubin(
+                    kernel.cubin_path,
+                    arch=opts.arch,
+                    ptx_text=kernel.stages.get("ptx", ""),
+                    block_threads=block_threads,
+                    kernel_name=kernel.name,
+                    source_regions=source_regions,
+                    base_dir=str(script.parent),
+                    run_disasm=opts.run_disasm,
+                    timeout=opts.timeout,
+                )
+                stages.update(nv_stages)
+            else:
+                resources = build_resources(kernel, block_threads)
+                resources.setdefault("vendor", "nvidia")
+
+            triton_meta = {label: meta[key] for key, label in _META_KEYS.items() if key in meta}
+            if triton_meta:
+                resources["triton"] = triton_meta
+        else:
+            resources = build_resources(kernel, opts.backend_options.get("block_threads"))
+
         raw = proc.stderr or ""
         if opts.run_passes and "IR Dump" not in raw:
             log += (
@@ -353,26 +420,169 @@ class TritonBackend(Backend):
                 "honour MLIR_ENABLE_DUMP?\n"
             )
 
+        dump_meta: dict[str, Any] = {
+            "source": str(script),
+            "base_dir": str(script.parent),
+            "source_roots": [str(script.parent)],
+            "kernels_compiled": sorted(k.name for k in kernels),
+            "triton_metadata": meta,
+            "exit_status": proc.returncode,
+        }
+        if tool_versions:
+            dump_meta["tool_versions"] = tool_versions
+
         return RawDumps(
             backend=self.name,
-            ir_levels=list(IR_LEVELS),
+            ir_levels=list(self.ir_levels),
             kernel_name=kernel.name,
             pass_dump_format=self.pass_dump_format,
             raw_pass_dump=raw if opts.run_passes else "",
             compile_log=log,
             stages=stages,
-            resources=build_resources(kernel, opts.backend_options.get("block_threads")),
+            resources=resources,
+            sass=sass_artifact,
             level_ext=dict(self.level_ext),
             level_classifier=classify_levels,
-            meta={
-                "source": str(script),
-                "base_dir": str(script.parent),
-                "source_roots": [str(script.parent)],
-                "kernels_compiled": sorted(k.name for k in kernels),
-                "triton_metadata": kernel.metadata,
-                "exit_status": proc.returncode,
-            },
+            meta=dump_meta,
         )
+
+
+def _meta_target_arch(meta: dict[str, Any]) -> str | None:
+    target = meta.get("target")
+    if isinstance(target, dict) and target.get("backend") == "cuda" and target.get("arch"):
+        return str(target["arch"])
+    return None
+
+
+class TritonTileIrBackend(TritonBackend):
+    """Collect a Triton-on-TileIR kernel pipeline (``ENABLE_TILE=1``)."""
+
+    name = "triton-tileir"
+    ir_levels = ["ttir", "tileir"]
+    pass_dump_format = "mlir"
+    level_ext = {"ttir": "mlir", "tileir": "mlir"}
+
+    @staticmethod
+    def _python() -> str:
+        explicit = os.environ.get("CLAUDEBOLT_TILEIR_PYTHON")
+        if explicit:
+            return explicit
+        cand = Path("/usr/local/bin/python-triton-tileir")
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return str(cand)
+        return TritonBackend._python()
+
+    def _env(self, cache_dir: Path) -> dict[str, str]:
+        env = dump_env(cache_dir)
+        env["ENABLE_TILE"] = "1"
+        return env
+
+    def available(self) -> bool:
+        """Whether the TileIR Triton interpreter can import Triton with ENABLE_TILE=1."""
+        try:
+            proc = subprocess.run(
+                [
+                    self._python(),
+                    "-c",
+                    "import os; os.environ['ENABLE_TILE']='1'; import triton",
+                ],
+                capture_output=True,
+                timeout=60,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return proc.returncode == 0
+
+    def _build_dumps(self, kernel, kernels, proc, log, opts: Opts, script: Path) -> RawDumps:
+        dumps = super()._build_dumps(kernel, kernels, proc, log, opts, script)
+        if kernel.bytecode_path is None:
+            return dumps
+
+        from .. import debuginfo as debuginfo_mod
+        from . import nvidia_tools
+
+        tileiras_arch = nvidia_tools.normalize_tileiras_arch(
+            opts.arch or _meta_target_arch(kernel.metadata)
+        )
+        remarks: list[dict[str, Any]] | None = None
+        prod_cubin: Path | None = kernel.cubin_path
+
+        with tempfile.TemporaryDirectory(prefix="claudebolt-triton-tileir-") as td:
+            remark_cubin = Path(td) / f"{kernel.name}.cubin"
+            if nvidia_tools.find_nvidia_tool("tileiras"):
+                rc, r_list, r_log, _err = nvidia_tools.run_tileiras_remarks(
+                    kernel.bytecode_path,
+                    arch=tileiras_arch,
+                    out_cubin=remark_cubin,
+                    lineinfo=True,
+                    timeout=opts.timeout,
+                )
+                if r_log:
+                    dumps.compile_log += f"\n--- tileiras remarks ---\n{r_log}\n"
+                if rc == 0:
+                    remarks = r_list
+                    if prod_cubin is None and remark_cubin.is_file():
+                        prod_cubin = remark_cubin
+
+            if kernel.cubin_path is None and prod_cubin is not None and prod_cubin.is_file():
+                meta = kernel.metadata
+                block_threads = opts.backend_options.get("block_threads")
+                if block_threads is None and meta.get("num_warps"):
+                    block_threads = int(meta["num_warps"]) * int(meta.get("warp_size") or 32)
+                try:
+                    script_text = script.read_text(errors="replace")
+                except OSError:
+                    script_text = ""
+                source_regions = (
+                    debuginfo_mod.parse_source_regions(script_text, str(script))
+                    if script_text
+                    else None
+                )
+                nv_stages, resources, sass_artifact, tool_versions = nvidia_tools.analyze_cubin(
+                    prod_cubin,
+                    arch=tileiras_arch,
+                    ptx_text=kernel.stages.get("ptx", ""),
+                    block_threads=block_threads,
+                    kernel_name=kernel.name,
+                    source_regions=source_regions,
+                    base_dir=str(script.parent),
+                    run_disasm=opts.run_disasm,
+                    timeout=opts.timeout,
+                )
+                dumps.stages.update(nv_stages)
+                triton_meta = {
+                    label: meta[key] for key, label in _META_KEYS.items() if key in meta
+                }
+                if triton_meta:
+                    resources["triton"] = triton_meta
+                dumps.resources = resources
+                dumps.sass = sass_artifact
+                if tool_versions:
+                    dumps.meta.setdefault("tool_versions", {}).update(tool_versions)
+
+            dbg_opt = opts.backend_options.get("debug_tileiras")
+            if dbg_opt and prod_cubin is not None and prod_cubin.is_file():
+                dbg_exe = (
+                    dbg_opt
+                    if isinstance(dbg_opt, str)
+                    else opts.backend_options.get("debug_tileiras_path")
+                )
+                dbg = nvidia_tools.run_debug_tileiras(
+                    kernel.bytecode_path,
+                    arch=tileiras_arch,
+                    prod_cubin=prod_cubin,
+                    debug_tileiras=dbg_exe,
+                    min_match=float(
+                        opts.backend_options.get("debug_tileiras_min_match", 0.0) or 0.0
+                    ),
+                    timeout=opts.timeout,
+                )
+                dumps.meta["tileiras_verification"] = {
+                    k: v for k, v in dbg.items() if k != "raw_dump"
+                }
+
+        dumps.remarks = remarks
+        return dumps
 
 
 def _tail(text: str, lines: int) -> str:

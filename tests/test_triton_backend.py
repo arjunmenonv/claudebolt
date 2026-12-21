@@ -21,6 +21,7 @@ from claudebolt.backends.base import ClaudeboltError, Opts
 from claudebolt.backends.triton import (
     CachedKernel,
     TritonBackend,
+    TritonTileIrBackend,
     build_resources,
     classify_levels,
     discover_kernels,
@@ -351,7 +352,7 @@ def test_collect_rejects_a_missing_source(tmp_path):
 
 
 def test_analysis_does_not_import_triton():
-    """Artifacts collected on a GPU box must open where Triton is absent.
+    """Artifacts collected on a GPU box must open where DSLs are absent.
 
     The backend registry is lazy for exactly this reason; an eager import in
     `claudebolt.backends` would make the viewer unusable off the GPU host.
@@ -360,8 +361,15 @@ def test_analysis_does_not_import_triton():
     import sys
 
     probe = (
-        "import sys; import claudebolt.viewer, claudebolt.collect, claudebolt.backends; "
-        "assert 'triton' not in sys.modules, sorted(m for m in sys.modules if 'triton' in m)"
+        "import sys; "
+        "import claudebolt.viewer, claudebolt.collect, claudebolt.backends, "
+        "claudebolt.sass, claudebolt.resources, claudebolt.debuginfo, claudebolt.parse_passes; "
+        "from claudebolt.backends import backend_names; "
+        "assert 'triton' not in sys.modules, sorted(m for m in sys.modules if 'triton' in m); "
+        "assert 'cuda.tile' not in sys.modules, sorted(m for m in sys.modules if 'cuda' in m); "
+        "assert 'cutlass' not in sys.modules, sorted(m for m in sys.modules if 'cutlass' in m); "
+        "names = backend_names(); "
+        "assert {'hip', 'triton', 'triton-tileir', 'cutile', 'cute'} <= set(names), names"
     )
     proc = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr
@@ -370,7 +378,7 @@ def test_analysis_does_not_import_triton():
 def test_backend_registry_lists_triton():
     from claudebolt.backends import backend_names
 
-    assert "triton" in backend_names()
+    assert set(backend_names()) == {"hip", "triton", "triton-tileir", "cutile", "cute"}
 
 
 def test_collect_cleans_up_its_cache(stub_dumps):
@@ -380,3 +388,197 @@ def test_collect_cleans_up_its_cache(stub_dumps):
 
     leftover = glob.glob(f"{tempfile.gettempdir()}/claudebolt-triton-*")
     assert leftover == []
+
+
+# --------------------------------------------------------------------------
+# NVIDIA & TileIR Triton
+# --------------------------------------------------------------------------
+
+
+def test_classify_levels_on_real_tileir_fixture():
+    from pathlib import Path
+
+    fixture = Path(__file__).parent / "fixtures" / "triton_tileir_dump.txt"
+    entries = parse_passes.parse_dump(fixture.read_text(), fmt="mlir")
+    classify_levels(entries)
+    levels = [e.level for e in entries]
+    assert set(levels) == {"ttir", "tileir"}
+
+    # Monotonic: never goes back from tileir to ttir
+    order = ["ttir", "tileir"]
+    indices = [order.index(lv) for lv in levels]
+    assert indices == sorted(indices)
+
+    conv_idx = next(i for i, e in enumerate(entries) if e.name == "ConvertTritonToCudaTile")
+    assert entries[conv_idx].level == "tileir"
+    assert all(e.level == "tileir" for e in entries[conv_idx:])
+    rewrite_idx = next(i for i, e in enumerate(entries) if e.name == "RewriteAssumeWithCudaTile")
+    assert entries[rewrite_idx].level == "tileir"
+    assert all(e.level == "ttir" for e in entries[:rewrite_idx])
+
+
+def test_tileir_backend_env_and_metadata(tmp_path):
+    backend = TritonTileIrBackend()
+    assert backend.name == "triton-tileir"
+    assert backend.ir_levels == ["ttir", "tileir"]
+    assert backend.pass_dump_format == "mlir"
+    assert backend.level_ext == {"ttir": "mlir", "tileir": "mlir"}
+
+    env = backend._env(tmp_path)
+    assert env["ENABLE_TILE"] == "1"
+    assert env["MLIR_ENABLE_DUMP"] == "1"
+    assert env["TRITON_ALWAYS_COMPILE"] == "1"
+    assert env["TRITON_DISABLE_LINE_INFO"] == "0"
+    assert env["TRITON_CACHE_DIR"] == str(tmp_path)
+
+
+def test_discover_kernels_captures_cubin_and_bytecode(tmp_path):
+    d = tmp_path / "cache" / "tile0"
+    d.mkdir(parents=True)
+    (d / "vec_add.ttir").write_text("module { tt.func @vec_add() { tt.return } }\n")
+    (d / "vec_add.tileir").write_text("cuda_tile.module @m {}\n")
+    (d / "vec_add.cubin").write_bytes(b"\x7fELF\x02\x01\xff\xfe")
+    (d / "vec_add.bytecode").write_bytes(b"\x7fTILEIR\x00\xff\xfe")
+    (d / "vec_add.json").write_text(
+        json.dumps(
+            {
+                "name": "vec_add",
+                "num_warps": 4,
+                "num_stages": 1,
+                "warp_size": 32,
+                "target": {"backend": "cuda", "arch": 100, "warp_size": 32},
+            }
+        )
+    )
+    (d / "__triton_launcher.cpython-312.so").write_bytes(b"\x7fELF")
+
+    kernels = discover_kernels(tmp_path / "cache")
+    assert len(kernels) == 1
+    k = kernels[0]
+    assert k.name == "vec_add"
+    assert set(k.stages) == {"ttir", "tileir"}
+    assert "bytecode" not in k.stages
+    assert "cubin" not in k.stages
+    assert k.cubin_path == d / "vec_add.cubin"
+    assert k.bytecode_path == d / "vec_add.bytecode"
+    assert select_kernel(kernels).name == "vec_add"
+
+
+def test_discover_kernels_selects_cubin_only_kernel(tmp_path):
+    d = tmp_path / "cache" / "only_cubin"
+    d.mkdir(parents=True)
+    (d / "k_only.cubin").write_bytes(b"\x7fELF")
+    kernels = discover_kernels(tmp_path / "cache")
+    assert [k.name for k in kernels] == ["k_only"]
+    assert kernels[0].cubin_path == d / "k_only.cubin"
+
+
+def test_nvidia_ptx_triton_keeps_ptx_separate_from_s(tmp_path, monkeypatch):
+    import subprocess
+
+    from claudebolt.backends import nvidia_tools
+
+    script = tmp_path / "nv_kernel.py"
+    script.write_text("# CLAUDEBOLT-BEGIN hot\npass\n# CLAUDEBOLT-END\n")
+    cubin = tmp_path / "add_nv.cubin"
+    cubin.write_bytes(b"\x7fELF")
+
+    calls = {}
+
+    def fake_analyze(cubin_path, **kwargs):
+        calls["cubin_path"] = cubin_path
+        calls.update(kwargs)
+        return (
+            {"sass": "/*0000*/ NOP ;", "ptx": ".version 8.0\n"},
+            {"vendor": "nvidia", "arch": "sm_100", "kernels": []},
+            {"available": True, "functions": []},
+            {"nvdisasm": "13.0"},
+        )
+
+    monkeypatch.setattr(nvidia_tools, "analyze_cubin", fake_analyze)
+
+    meta = {
+        "name": "add_nv",
+        "num_warps": 4,
+        "num_stages": 2,
+        "warp_size": 32,
+        "target": {"backend": "cuda", "arch": 100, "warp_size": 32},
+    }
+    k = CachedKernel(
+        name="add_nv",
+        stages={"ttir": "module {}", "ptx": ".version 8.0\n"},
+        metadata=meta,
+        cubin_path=cubin,
+    )
+    proc = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr=MLIR_DUMP)
+    dumps = TritonBackend()._build_dumps(
+        k, [k], proc, "log\n", Opts(source=script, arch="sm_100"), script
+    )
+    assert dumps.stages["ptx"] == ".version 8.0\n"
+    assert "s" not in dumps.stages
+    assert dumps.stages["sass"] == "/*0000*/ NOP ;"
+    assert dumps.resources["vendor"] == "nvidia"
+    assert dumps.resources["triton"]["num_warps"] == 4
+    assert dumps.ir_levels == ["ttir", "ttgir", "llir", "llvm", "mir"]
+    assert dumps.sass == {"available": True, "functions": []}
+    assert dumps.meta["tool_versions"] == {"nvdisasm": "13.0"}
+    assert calls["block_threads"] == 128
+    assert calls["source_regions"]
+
+
+def test_tileir_backend_runs_remarks_and_debug_verification(tmp_path, monkeypatch):
+    import subprocess
+
+    from claudebolt.backends import nvidia_tools
+
+    script = tmp_path / "tile_kernel.py"
+    script.write_text("pass\n")
+    cubin = tmp_path / "k.cubin"
+    cubin.write_bytes(b"\x7fELF")
+    bc = tmp_path / "k.bytecode"
+    bc.write_bytes(b"\x7fTILEIR")
+
+    monkeypatch.setattr(
+        nvidia_tools,
+        "analyze_cubin",
+        lambda *a, **kw: (
+            {"sass": "/*0000*/ NOP ;"},
+            {"vendor": "nvidia", "arch": "sm_100", "kernels": []},
+            {"available": True, "functions": []},
+            {"nvdisasm": "13.0"},
+        ),
+    )
+    monkeypatch.setattr(nvidia_tools, "find_nvidia_tool", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(
+        nvidia_tools,
+        "run_tileiras_remarks",
+        lambda *a, **kw: (0, [{"pass": "sched", "type": "Passed"}], "$ tileiras ...", ""),
+    )
+    monkeypatch.setattr(
+        nvidia_tools,
+        "run_debug_tileiras",
+        lambda *a, **kw: {
+            "available": True,
+            "raw_dump": "HUGE DUMP",
+            "scope": "host_callback_llvm",
+            "verification": {"available": True, "ratio": 0.99},
+        },
+    )
+
+    k = CachedKernel(
+        name="k",
+        stages={"ttir": "module {}", "tileir": "cuda_tile.module @m {}"},
+        metadata={"num_warps": 4, "warp_size": 32},
+        cubin_path=cubin,
+        bytecode_path=bc,
+    )
+    proc = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+    opts = Opts(source=script, arch="sm_100a", backend_options={"debug_tileiras": True})
+    dumps = TritonTileIrBackend()._build_dumps(k, [k], proc, "log\n", opts, script)
+    assert dumps.backend == "triton-tileir"
+    assert dumps.ir_levels == ["ttir", "tileir"]
+    assert dumps.stages["tileir"] == "cuda_tile.module @m {}"
+    assert dumps.stages["sass"] == "/*0000*/ NOP ;"
+    assert dumps.remarks == [{"pass": "sched", "type": "Passed"}]
+    assert dumps.meta["tileiras_verification"]["available"] is True
+    assert "raw_dump" not in dumps.meta["tileiras_verification"]
