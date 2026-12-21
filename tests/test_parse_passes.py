@@ -424,3 +424,39 @@ def test_collect_metadata_closure_handles_self_reference():
 def test_filter_module_to_function_is_a_noop_when_absent():
     text = "define void @other() {\n  ret void\n}\n"
     assert pp.filter_module_to_function(text, "missing") == text
+
+
+def test_default_level_ext_includes_nvidia_levels():
+    assert pp.DEFAULT_LEVEL_EXT["cutile"] == "cutile"
+    for level in ("cute", "cute_nvgpu", "nvvm", "nv_tileaa", "nv_tileas"):
+        assert pp.DEFAULT_LEVEL_EXT[level] == "mlir"
+
+
+def test_parses_triton_tileir_dump_fixture():
+    from pathlib import Path
+
+    fixture = Path(__file__).parent / "fixtures" / "triton_tileir_dump.txt"
+    text = fixture.read_text()
+    assert pp.detect_format(text) == "mlir"
+    entries = pp.parse_dump(text, fmt="mlir")
+    assert len(entries) == 19
+    assert all(e.dialect == "mlir" for e in entries)
+    assert any(e.name == "ConvertTritonToCudaTile" for e in entries)
+    assert any(e.scope == "@add_kernel" for e in entries)
+
+
+def test_parses_tileiras_llvm_dump_fixture():
+    from pathlib import Path
+
+    fixture = Path(__file__).parent / "fixtures" / "tileiras_print_before_all.txt"
+    text = fixture.read_text()
+    assert pp.detect_format(text) == "llvm"
+    entries = pp.parse_dump(text, fmt="llvm")
+    assert len(entries) == 4
+    assert [e.arg for e in entries] == [
+        "lower-emutls",
+        "pre-isel-intrinsic-lowering",
+        "expand-large-div-rem",
+        "expand-fp",
+    ]
+    assert all(e.level == "llvm" and e.phase == "Before" for e in entries)

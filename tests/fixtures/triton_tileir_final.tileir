@@ -1,0 +1,61 @@
+module {
+  cuda_tile.module @cuda_tile_module {
+    entry @add_kernel(%x_ptr: tile<ptr<f32>>, %y_ptr: tile<ptr<f32>>, %out_ptr: tile<ptr<f32>>, %n_elements: tile<i32>) optimization_hints=<sm_100 = {num_cta_in_cga = 1, num_worker_warps_per_cta = 4, occupancy = 1}> {
+      %cst_128_i32 = constant <i32: 128> : tile<i32> loc(#loc14)
+      %blockId_x, %blockId_y, %blockId_z = get_tile_block_id : tile<i32> loc(#loc15)
+      %0 = muli %blockId_x, %cst_128_i32 : tile<i32> loc(#loc16)
+      %1 = iota : tile<128xi32> loc(#loc17)
+      %reshape = reshape %0 : tile<i32> -> tile<1xi32> loc(#loc18)
+      %bcast = broadcast %reshape : tile<1xi32> -> tile<128xi32> loc(#loc18)
+      %2 = addi %bcast, %1 : tile<128xi32> loc(#loc18)
+      %reshape_0 = reshape %n_elements : tile<i32> -> tile<1xi32> loc(#loc19)
+      %bcast_1 = broadcast %reshape_0 : tile<1xi32> -> tile<128xi32> loc(#loc19)
+      %3 = cmpi less_than %2, %bcast_1, signed : tile<128xi32> -> tile<128xi1> loc(#loc19)
+      %reshape_2 = reshape %x_ptr : tile<ptr<f32>> -> tile<1xptr<f32>> loc(#loc20)
+      %bcast_3 = broadcast %reshape_2 : tile<1xptr<f32>> -> tile<128xptr<f32>> loc(#loc20)
+      %4 = offset %bcast_3, %2 : tile<128xptr<f32>>, tile<128xi32> -> tile<128xptr<f32>> loc(#loc20)
+      %result, %result_token = load_ptr_tko weak %4, %3 optimization_hints = <sm_100 = {latency = 3}> : tile<128xptr<f32>>, tile<128xi1> -> tile<128xf32>, token loc(#loc21)
+      %reshape_4 = reshape %y_ptr : tile<ptr<f32>> -> tile<1xptr<f32>> loc(#loc22)
+      %bcast_5 = broadcast %reshape_4 : tile<1xptr<f32>> -> tile<128xptr<f32>> loc(#loc22)
+      %5 = offset %bcast_5, %2 : tile<128xptr<f32>>, tile<128xi32> -> tile<128xptr<f32>> loc(#loc22)
+      %result_6, %result_token_7 = load_ptr_tko weak %5, %3 optimization_hints = <sm_100 = {latency = 3}> : tile<128xptr<f32>>, tile<128xi1> -> tile<128xf32>, token loc(#loc23)
+      %reshape_8 = reshape %out_ptr : tile<ptr<f32>> -> tile<1xptr<f32>> loc(#loc24)
+      %bcast_9 = broadcast %reshape_8 : tile<1xptr<f32>> -> tile<128xptr<f32>> loc(#loc24)
+      %6 = offset %bcast_9, %2 : tile<128xptr<f32>>, tile<128xi32> -> tile<128xptr<f32>> loc(#loc24)
+      %7 = addf %result, %result_6  : tile<128xf32> loc(#loc25)
+      %8 = store_ptr_tko weak %6, %7, %3 optimization_hints = <sm_100 = {latency = 3}> : tile<128xptr<f32>>, tile<128xf32>, tile<128xi1> -> token loc(#loc26)
+      return loc(#loc27)
+    } loc(#loc14)
+  } loc(#loc)
+} loc(#loc)
+#di_file = #cuda_tile.di_file<"tt_fix.py" in "/tmp/tmp9z8g6e4_">
+#loc = loc("/tmp/tmp9z8g6e4_/tt_fix.py":5:0)
+#loc1 = loc("/tmp/tmp9z8g6e4_/tt_fix.py":6:24)
+#loc2 = loc("/tmp/tmp9z8g6e4_/tt_fix.py":7:17)
+#loc3 = loc("/tmp/tmp9z8g6e4_/tt_fix.py":7:43)
+#loc4 = loc("/tmp/tmp9z8g6e4_/tt_fix.py":7:30)
+#loc5 = loc("/tmp/tmp9z8g6e4_/tt_fix.py":8:18)
+#loc6 = loc("/tmp/tmp9z8g6e4_/tt_fix.py":9:24)
+#loc7 = loc("/tmp/tmp9z8g6e4_/tt_fix.py":9:16)
+#loc8 = loc("/tmp/tmp9z8g6e4_/tt_fix.py":10:24)
+#loc9 = loc("/tmp/tmp9z8g6e4_/tt_fix.py":10:16)
+#loc10 = loc("/tmp/tmp9z8g6e4_/tt_fix.py":11:23)
+#loc11 = loc("/tmp/tmp9z8g6e4_/tt_fix.py":11:33)
+#loc12 = loc("/tmp/tmp9z8g6e4_/tt_fix.py":11:29)
+#loc13 = loc("/tmp/tmp9z8g6e4_/tt_fix.py":11:4)
+#di_compile_unit = #cuda_tile.di_compile_unit<file = #di_file>
+#di_subprogram = #cuda_tile.di_subprogram<file = #di_file, line = 5, name = "add_kernel", linkageName = "add_kernel", compileUnit = #di_compile_unit, scopeLine = 5>
+#loc14 = #cuda_tile.di_loc<#loc in #di_subprogram>
+#loc15 = #cuda_tile.di_loc<#loc1 in #di_subprogram>
+#loc16 = #cuda_tile.di_loc<#loc2 in #di_subprogram>
+#loc17 = #cuda_tile.di_loc<#loc3 in #di_subprogram>
+#loc18 = #cuda_tile.di_loc<#loc4 in #di_subprogram>
+#loc19 = #cuda_tile.di_loc<#loc5 in #di_subprogram>
+#loc20 = #cuda_tile.di_loc<#loc6 in #di_subprogram>
+#loc21 = #cuda_tile.di_loc<#loc7 in #di_subprogram>
+#loc22 = #cuda_tile.di_loc<#loc8 in #di_subprogram>
+#loc23 = #cuda_tile.di_loc<#loc9 in #di_subprogram>
+#loc24 = #cuda_tile.di_loc<#loc10 in #di_subprogram>
+#loc25 = #cuda_tile.di_loc<#loc11 in #di_subprogram>
+#loc26 = #cuda_tile.di_loc<#loc12 in #di_subprogram>
+#loc27 = #cuda_tile.di_loc<#loc13 in #di_subprogram>

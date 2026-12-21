@@ -71,6 +71,13 @@ def build_parser() -> argparse.ArgumentParser:
                     help="also save the IR of frontend and middle-end passes; by default "
                          "they are listed in COMPILER_PASSES.txt but their bodies are "
                          "dropped, since they say nothing about the generated machine code")
+    ap.add_argument("--debug-tileiras", default=None,
+                    help="path to older tileiras supporting --print-before-all for internal "
+                         "pass dumps; defaults to $CLAUDEBOLT_DEBUG_TILEIRAS or "
+                         "/usr/local/bin/tileiras-debug")
+    ap.add_argument("--min-tileiras-match", type=float, default=0.0,
+                    help="warn/skip debug tileiras pass dump if SASS similarity vs prod "
+                         "falls below threshold")
     ap.add_argument("--block-threads", type=int, default=None,
                     help="threads per block used for the occupancy estimate")
     ap.add_argument("--timeout", type=int, default=900, help="per-compile timeout in seconds")
@@ -101,6 +108,8 @@ def opts_from_args(args: argparse.Namespace) -> Opts:
             "module_scope": args.module_scope,
             "block_threads": args.block_threads,
             "max_dump_bytes": args.max_dump_mb * 1024 * 1024 if args.max_dump_mb else None,
+            "debug_tileiras": args.debug_tileiras,
+            "min_tileiras_match": args.min_tileiras_match,
         },
     )
 

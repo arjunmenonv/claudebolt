@@ -37,6 +37,10 @@ STAGE_LABELS = {
     "disasm": "Disassembly",
     "mca": "llvm-mca",
     "ttir": "TTIR",
+    "cutile": "CuTile IR",
+    "cute": "CuTe MLIR",
+    "nv_tileaa": "nv_tileaa",
+    "nv_tileas": "nv_tileas",
     "ttgir": "TTGIR",
     "tileir": "TileIR",
     "llir": "LLIR",
@@ -45,7 +49,22 @@ STAGE_LABELS = {
 }
 
 #: preferred left-to-right order of the Stages tab
-STAGE_ORDER = ["ttir", "tileir", "ttgir", "llir", "ll", "s", "ptx", "sass", "disasm", "mca"]
+STAGE_ORDER = [
+    "ttir",
+    "cutile",
+    "cute",
+    "tileir",
+    "nv_tileaa",
+    "nv_tileas",
+    "ttgir",
+    "llir",
+    "ll",
+    "s",
+    "ptx",
+    "sass",
+    "disasm",
+    "mca",
+]
 
 
 @dataclass
@@ -139,12 +158,34 @@ def write_artifacts(
     for ext, content in dumps.stages.items():
         (run_dir / f"stage_final.{ext}").write_text(content)
 
+    ptx_text = dumps.stages.get("ptx", "")
+    sass_text = dumps.stages.get("sass", "")
+    mlir_text = dumps.stages.get("tileir") or dumps.stages.get("cute", "")
+    mlir_ext = "tileir" if dumps.stages.get("tileir") else "cute"
+    mlir_label = "TileIR" if dumps.stages.get("tileir") else "CuTe MLIR"
+    index_kwargs: dict[str, Any] = {}
+    corr_kwargs: dict[str, Any] = {}
+    if sass_text or ptx_text or mlir_text:
+        index_kwargs = {
+            "ptx_text": ptx_text,
+            "sass_text": sass_text,
+            "mlir_text": mlir_text,
+        }
+        corr_kwargs = {
+            "ptx_text": ptx_text,
+            "sass_text": sass_text,
+            "mlir_text": mlir_text,
+            "mlir_ext": mlir_ext,
+            "mlir_label": mlir_label,
+        }
+
     index = debuginfo.build_source_index(
         ir_text=dumps.stages.get("ll", ""),
         asm_text=dumps.stages.get("s", ""),
         out_dir=run_dir,
         search_roots=[Path(p) for p in dumps.meta.get("source_roots", [])],
         base_dir=dumps.meta.get("base_dir"),
+        **index_kwargs,
     )
     (run_dir / "sources.json").write_text(json.dumps(index.to_dict(), indent=2) + "\n")
 
@@ -154,12 +195,17 @@ def write_artifacts(
         ir_text=dumps.stages.get("ll", ""),
         asm_text=dumps.stages.get("s", ""),
         base_dir=dumps.meta.get("base_dir"),
+        **corr_kwargs,
     )
     (run_dir / "correlation.json").write_text(json.dumps(correlation) + "\n")
 
     (run_dir / "resources.json").write_text(json.dumps(dumps.resources or {}, indent=2) + "\n")
     if dumps.mca is not None:
         (run_dir / "mca.json").write_text(json.dumps(dumps.mca, indent=2) + "\n")
+    if dumps.sass is not None:
+        (run_dir / "sass.json").write_text(json.dumps(dumps.sass, indent=2) + "\n")
+    if dumps.remarks is not None:
+        (run_dir / "remarks.json").write_text(json.dumps(dumps.remarks, indent=2) + "\n")
 
     stages = sort_stages(list(dumps.stages))
     (run_dir / "run.json").write_text(
@@ -223,6 +269,10 @@ def load_run(run_dir: Path | str) -> dict[str, Any]:
     data["resources"] = json.loads(res.read_text()) if res.is_file() else {}
     mca = run_dir / "mca.json"
     data["mca"] = json.loads(mca.read_text()) if mca.is_file() else None
+    sass = run_dir / "sass.json"
+    data["sass"] = json.loads(sass.read_text()) if sass.is_file() else None
+    remarks = run_dir / "remarks.json"
+    data["remarks"] = json.loads(remarks.read_text()) if remarks.is_file() else None
     return data
 
 

@@ -374,6 +374,7 @@ def collect_resources(
         kernels = preferred + [k for k in kernels if k.name != kernel_name]
 
     payload: dict[str, Any] = {
+        "vendor": "amd",
         "arch": arch,
         "limits": asdict(limits),
         "kernels": [],
@@ -417,6 +418,515 @@ def collect_resources(
                 }
             )
         payload["kernels"].append(k.to_dict())
+
+    payload["primary"] = payload["kernels"][0]["name"]
+    return payload
+
+
+# --------------------------------------------------------------------------
+# NVIDIA hardware limits, parsing, and occupancy
+# --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class NvHwLimits:
+    """Per-SM hardware limits for NVIDIA CUDA GPUs (SM80+)."""
+
+    name: str
+    regs_per_sm: int = 65536
+    max_regs_per_block: int = 65536
+    max_regs_per_thread: int = 255
+    reg_alloc_gran: int = 256  # regs per warp allocation granule
+    warp_alloc_gran: int = 4  # warps per SM allocation granule (4 sub-partitions)
+    warp_size: int = 32
+    max_warps_per_sm: int = 64
+    max_blocks_per_sm: int = 32
+    max_smem_per_sm: int = 228 * 1024
+    max_smem_per_block: int = 227 * 1024
+    smem_alloc_gran: int = 128
+
+
+#: Default NVIDIA target (Blackwell DC).
+SM100A = NvHwLimits(name="sm_100a")
+
+_NV_HW_LIMITS: dict[str, NvHwLimits] = {
+    "sm_80": NvHwLimits(
+        name="sm_80",
+        max_smem_per_sm=164 * 1024,
+        max_smem_per_block=163 * 1024,
+        max_warps_per_sm=64,
+        max_blocks_per_sm=32,
+    ),
+    "sm_86": NvHwLimits(
+        name="sm_86",
+        max_smem_per_sm=100 * 1024,
+        max_smem_per_block=99 * 1024,
+        max_warps_per_sm=48,
+        max_blocks_per_sm=16,
+    ),
+    "sm_89": NvHwLimits(
+        name="sm_89",
+        max_smem_per_sm=100 * 1024,
+        max_smem_per_block=99 * 1024,
+        max_warps_per_sm=48,
+        max_blocks_per_sm=24,
+    ),
+    "sm_90": NvHwLimits(name="sm_90"),
+    "sm_90a": NvHwLimits(name="sm_90a"),
+    "sm_100": NvHwLimits(name="sm_100"),
+    "sm_100a": SM100A,
+    "sm_103": NvHwLimits(name="sm_103"),
+    "sm_103a": NvHwLimits(name="sm_103a"),
+    "sm_110": NvHwLimits(name="sm_110"),
+    "sm_110a": NvHwLimits(name="sm_110a"),
+    "sm_120": NvHwLimits(
+        name="sm_120",
+        max_smem_per_sm=100 * 1024,
+        max_smem_per_block=99 * 1024,
+        max_warps_per_sm=48,
+        max_blocks_per_sm=24,
+    ),
+    "sm_120a": NvHwLimits(
+        name="sm_120a",
+        max_smem_per_sm=100 * 1024,
+        max_smem_per_block=99 * 1024,
+        max_warps_per_sm=48,
+        max_blocks_per_sm=24,
+    ),
+    "sm_121": NvHwLimits(
+        name="sm_121",
+        max_smem_per_sm=100 * 1024,
+        max_smem_per_block=99 * 1024,
+        max_warps_per_sm=48,
+        max_blocks_per_sm=24,
+    ),
+    "sm_121a": NvHwLimits(
+        name="sm_121a",
+        max_smem_per_sm=100 * 1024,
+        max_smem_per_block=99 * 1024,
+        max_warps_per_sm=48,
+        max_blocks_per_sm=24,
+    ),
+}
+
+
+def _normalize_nv_arch(arch: str) -> str:
+    """Normalize spellings like ``SM100a``, ``sm_100a``, or ``compute_100``."""
+    s = arch.strip().lower()
+    if s.startswith("arch="):
+        s = s[5:]
+    m = re.match(r"^(?:sm|compute)?_?(\d+)([af]?)$", s)
+    if not m:
+        return s
+    return f"sm_{m.group(1)}{m.group(2)}"
+
+
+def nv_hw_limits(arch: str | None) -> NvHwLimits:
+    """NVIDIA SM limits for `arch`, defaulting to the ``sm_100a`` model."""
+    if not arch:
+        return SM100A
+    norm = _normalize_nv_arch(arch)
+    return _NV_HW_LIMITS.get(norm, NvHwLimits(name=norm))
+
+
+# --------------------------------------------------------------------------
+# cuobjdump / ptxas parsers
+# --------------------------------------------------------------------------
+
+_CUOBJDUMP_FUNC_RE = re.compile(r"^\s*Function\s+(?P<name>\S+):\s*$")
+_CUOBJDUMP_COMMON_RE = re.compile(r"^\s*Common:\s*$")
+_CUOBJDUMP_KV_RE = re.compile(
+    r"\b(?P<key>REG|STACK|SHARED|LOCAL|TEXTURE|SURFACE|SAMPLER|GLOBAL):(?P<val>\d+)\b"
+)
+_CUOBJDUMP_CONST_RE = re.compile(r"\bCONSTANT\[(?P<idx>\d+)\]:(?P<val>\d+)\b")
+
+_CUOBJDUMP_FIELD_MAP = {
+    "REG": "regs",
+    "STACK": "stack_bytes",
+    "SHARED": "shared_bytes",
+    "LOCAL": "local_bytes",
+    "TEXTURE": "texture",
+    "SURFACE": "surface",
+    "SAMPLER": "sampler",
+    "GLOBAL": "global_bytes",
+}
+
+
+def parse_cuobjdump_res_usage(text: str) -> list[dict[str, Any]]:
+    """Parse ``cuobjdump --dump-resource-usage`` output.
+
+    Extracts per-function ``REG``, ``STACK``, ``SHARED``, ``LOCAL``,
+    ``CONSTANT[N]`` (dict plus ``const0_bytes``), ``TEXTURE``, ``SURFACE``,
+    ``SAMPLER``, and ``GLOBAL`` from the preceding ``Common:`` block if present.
+    """
+    entries: list[dict[str, Any]] = []
+    cur: dict[str, Any] | None = None
+    in_common = False
+    common_global = 0
+
+    for line in text.splitlines():
+        if _CUOBJDUMP_COMMON_RE.match(line):
+            in_common = True
+            cur = None
+            continue
+        m_fn = _CUOBJDUMP_FUNC_RE.match(line)
+        if m_fn:
+            in_common = False
+            cur = {
+                "name": m_fn.group("name"),
+                "regs": 0,
+                "stack_bytes": 0,
+                "shared_bytes": 0,
+                "local_bytes": 0,
+                "constant": {},
+                "const0_bytes": 0,
+                "texture": 0,
+                "surface": 0,
+                "sampler": 0,
+                "global_bytes": common_global,
+            }
+            entries.append(cur)
+            continue
+
+        if in_common:
+            for m_kv in _CUOBJDUMP_KV_RE.finditer(line):
+                if m_kv.group("key") == "GLOBAL":
+                    common_global = int(m_kv.group("val"))
+            continue
+
+        if cur is None:
+            continue
+
+        for m_kv in _CUOBJDUMP_KV_RE.finditer(line):
+            field_name = _CUOBJDUMP_FIELD_MAP[m_kv.group("key")]
+            cur[field_name] = int(m_kv.group("val"))
+        for m_c in _CUOBJDUMP_CONST_RE.finditer(line):
+            idx = int(m_c.group("idx"))
+            val = int(m_c.group("val"))
+            cur["constant"][idx] = val
+            if idx == 0:
+                cur["const0_bytes"] = val
+
+    return entries
+
+
+_PTXAS_COMPILING_RE = re.compile(
+    r"Compiling entry function '(?P<name>[^']+)'(?:\s+for\s+'(?P<arch>[^']+)')?"
+)
+_PTXAS_PROPS_RE = re.compile(r"Function properties for\s+(?P<name>\S+)")
+_PTXAS_STACK_SPILL_RE = re.compile(
+    r"(?P<stack>\d+)\s+bytes stack frame,\s*"
+    r"(?P<spill_stores>\d+)\s+bytes spill stores,\s*"
+    r"(?P<spill_loads>\d+)\s+bytes spill loads"
+)
+_PTXAS_USED_REGS_RE = re.compile(r"Used\s+(?P<regs>\d+)\s+registers")
+_PTXAS_BARRIERS_RE = re.compile(r"used\s+(?P<barriers>\d+)\s+barriers")
+_PTXAS_SMEM_RE = re.compile(r"(?P<smem>\d+)\s+bytes smem\b")
+_PTXAS_LMEM_RE = re.compile(r"(?P<lmem>\d+)\s+bytes lmem\b")
+_PTXAS_CMEM_RE = re.compile(r"(?P<val>\d+)\s+bytes cmem\[(?P<idx>\d+)\]")
+_PTXAS_COMPILE_TIME_RE = re.compile(r"Compile time\s*=\s*(?P<ms>[\d.]+)\s*ms")
+
+
+def _ensure_ptxas_entry(out: dict[str, dict[str, Any]], name: str) -> dict[str, Any]:
+    return out.setdefault(
+        name,
+        {
+            "regs": 0,
+            "barriers": 0,
+            "stack_bytes": 0,
+            "spill_stores": 0,
+            "spill_loads": 0,
+            "smem_bytes": 0,
+            "lmem_bytes": 0,
+            "cmem": {},
+            "const0_bytes": 0,
+        },
+    )
+
+
+def parse_ptxas_verbose(text: str) -> dict[str, dict[str, Any]]:
+    """Parse ``ptxas -v`` / ``--ptxas-options=-v`` diagnostics per kernel."""
+    out: dict[str, dict[str, Any]] = {}
+    cur_name: str | None = None
+
+    for line in text.splitlines():
+        m = _PTXAS_COMPILING_RE.search(line)
+        if m:
+            cur_name = m.group("name")
+            entry = _ensure_ptxas_entry(out, cur_name)
+            if m.group("arch"):
+                entry["arch"] = m.group("arch")
+            continue
+
+        m = _PTXAS_PROPS_RE.search(line)
+        if m:
+            cur_name = m.group("name")
+            _ensure_ptxas_entry(out, cur_name)
+            continue
+
+        if cur_name is None:
+            continue
+
+        entry = _ensure_ptxas_entry(out, cur_name)
+
+        m = _PTXAS_STACK_SPILL_RE.search(line)
+        if m:
+            entry["stack_bytes"] = int(m.group("stack"))
+            entry["spill_stores"] = int(m.group("spill_stores"))
+            entry["spill_loads"] = int(m.group("spill_loads"))
+            continue
+
+        m = _PTXAS_USED_REGS_RE.search(line)
+        if m:
+            entry["regs"] = int(m.group("regs"))
+            mb = _PTXAS_BARRIERS_RE.search(line)
+            if mb:
+                entry["barriers"] = int(mb.group("barriers"))
+            ms = _PTXAS_SMEM_RE.search(line)
+            if ms:
+                entry["smem_bytes"] = int(ms.group("smem"))
+            ml = _PTXAS_LMEM_RE.search(line)
+            if ml:
+                entry["lmem_bytes"] = int(ml.group("lmem"))
+            for mc in _PTXAS_CMEM_RE.finditer(line):
+                idx = int(mc.group("idx"))
+                val = int(mc.group("val"))
+                entry["cmem"][idx] = val
+                if idx == 0:
+                    entry["const0_bytes"] = val
+            continue
+
+        # standalone smem / cmem lines emitted by some ptxas versions
+        ms = _PTXAS_SMEM_RE.search(line)
+        if ms:
+            entry["smem_bytes"] = int(ms.group("smem"))
+        for mc in _PTXAS_CMEM_RE.finditer(line):
+            idx = int(mc.group("idx"))
+            val = int(mc.group("val"))
+            entry["cmem"][idx] = val
+            if idx == 0:
+                entry["const0_bytes"] = val
+
+        mt = _PTXAS_COMPILE_TIME_RE.search(line)
+        if mt:
+            entry["compile_time_ms"] = float(mt.group("ms"))
+
+    return out
+
+
+# --------------------------------------------------------------------------
+# NVIDIA occupancy
+# --------------------------------------------------------------------------
+
+
+def derive_nv_occupancy(
+    regs: int,
+    smem_bytes: int,
+    block_threads: int,
+    limits: NvHwLimits = SM100A,
+) -> dict[str, Any]:
+    """Static per-SM occupancy for an NVIDIA CUDA kernel (SM80+).
+
+    Follows the SM80+/SM90+/SM100+ register-file allocation rules:
+    - ``regs_per_warp = roundup(regs * warp_size, reg_alloc_gran)`` (256-reg
+      allocation unit per warp; 0 when ``regs == 0``).
+    - ``warps_per_sm_regs`` rounds ``regs_per_sm // regs_per_warp`` down to a
+      multiple of ``warp_alloc_gran`` (4 warps across the SM's 4 warp-scheduler
+      sub-partitions), capped at ``max_warps_per_sm``.
+    - Reference SM80/SM90/SM100 checks at 256 threads/block (8 warps):
+      32 regs -> 64 warps (100%), 64 regs -> 32 warps (50%),
+      128 regs -> 16 warps (25%), 255 regs -> 8 warps (12.5%).
+    - Shared memory is rounded up to ``smem_alloc_gran`` (128 B).
+    """
+    block_threads = max(1, int(block_threads))
+    warps_per_block = max(1, (block_threads + limits.warp_size - 1) // limits.warp_size)
+    regs = max(0, int(regs))
+    smem_bytes = max(0, int(smem_bytes))
+
+    if regs > 0:
+        regs_per_warp = _roundup(regs * limits.warp_size, limits.reg_alloc_gran)
+        warps_per_sm_regs = min(
+            limits.max_warps_per_sm,
+            ((limits.regs_per_sm // regs_per_warp) // limits.warp_alloc_gran)
+            * limits.warp_alloc_gran,
+        )
+        if regs_per_warp * warps_per_block > limits.max_regs_per_block:
+            block_lim_regs = 0
+        else:
+            block_lim_regs = warps_per_sm_regs // warps_per_block
+    else:
+        block_lim_regs = limits.max_warps_per_sm
+
+    if smem_bytes > limits.max_smem_per_block:
+        block_lim_smem = 0
+    elif smem_bytes > 0:
+        block_lim_smem = limits.max_smem_per_sm // _roundup(smem_bytes, limits.smem_alloc_gran)
+    else:
+        # zero static shared memory should not spuriously tie as a limiter
+        block_lim_smem = limits.max_warps_per_sm
+
+    block_lim_warps = limits.max_warps_per_sm // warps_per_block
+    block_lim_blocks = limits.max_blocks_per_sm
+
+    blocks_per_sm = max(
+        0,
+        min(block_lim_regs, block_lim_smem, block_lim_warps, block_lim_blocks),
+    )
+    warps_per_sm = blocks_per_sm * warps_per_block
+    occupancy_pct = (
+        round(100.0 * warps_per_sm / limits.max_warps_per_sm, 2)
+        if limits.max_warps_per_sm
+        else 0.0
+    )
+
+    limiters = {
+        "regs": block_lim_regs,
+        "smem": block_lim_smem,
+        "warps": block_lim_warps,
+        "blocks": block_lim_blocks,
+    }
+    limited_by = [k for k, v in limiters.items() if v == blocks_per_sm] or ["blocks"]
+
+    return {
+        "arch": limits.name,
+        "block_threads": block_threads,
+        "warps_per_block": warps_per_block,
+        "block_lim_regs": block_lim_regs,
+        "block_lim_smem": block_lim_smem,
+        "block_lim_warps": block_lim_warps,
+        "block_lim_blocks": block_lim_blocks,
+        "blocks_per_sm": blocks_per_sm,
+        "warps_per_sm": warps_per_sm,
+        "occupancy_pct": occupancy_pct,
+        "limited_by": limited_by,
+        "reg_cap": limits.max_regs_per_thread,
+        "over_reg_cap": regs > limits.max_regs_per_thread,
+    }
+
+
+def collect_nvidia_resources(
+    res_usage_text: str,
+    arch: str | None = None,
+    block_threads: int | None = None,
+    ptxas_log: str = "",
+    liveness_peaks: dict[str, dict[str, int]] | None = None,
+    kernel_name: str | None = None,
+) -> dict[str, Any]:
+    """Build the ``resources.json`` payload from NVIDIA ``cuobjdump``/``ptxas`` outputs."""
+    parsed = parse_cuobjdump_res_usage(res_usage_text) if res_usage_text else []
+    ptxas = parse_ptxas_verbose(ptxas_log) if ptxas_log else {}
+
+    if not parsed and ptxas:
+        for name, info in ptxas.items():
+            parsed.append(
+                {
+                    "name": name,
+                    "regs": info.get("regs", 0),
+                    "stack_bytes": info.get("stack_bytes", 0),
+                    "shared_bytes": info.get("smem_bytes", 0),
+                    "local_bytes": info.get("lmem_bytes", 0),
+                    "constant": dict(info.get("cmem", {})),
+                    "const0_bytes": info.get("const0_bytes", 0),
+                    "texture": 0,
+                    "surface": 0,
+                    "sampler": 0,
+                    "global_bytes": 0,
+                }
+            )
+
+    if not arch:
+        for info in ptxas.values():
+            if info.get("arch"):
+                arch = info["arch"]
+                break
+
+    limits = nv_hw_limits(arch)
+
+    if kernel_name:
+        preferred = [k for k in parsed if k["name"] == kernel_name]
+        parsed = preferred + [k for k in parsed if k["name"] != kernel_name]
+
+    payload: dict[str, Any] = {
+        "vendor": "nvidia",
+        "arch": arch,
+        "limits": asdict(limits),
+        "kernels": [],
+        "warnings": [],
+    }
+    if not parsed:
+        payload["warnings"].append(
+            {
+                "kind": "no_metadata",
+                "kernel": "",
+                "text": "no cuobjdump resource usage found; resource usage unavailable",
+            }
+        )
+        return payload
+
+    plain = demangle([k["name"] for k in parsed])
+    peaks = liveness_peaks or {}
+    threads = block_threads or 256
+
+    for k in parsed:
+        name = k["name"]
+        demangled = plain.get(name, name)
+        short = short_name(demangled)
+        ptx = ptxas.get(name, {})
+
+        regs = int(k.get("regs") or ptx.get("regs", 0))
+        stack_bytes = int(k.get("stack_bytes") or ptx.get("stack_bytes", 0))
+        shared_bytes = int(k.get("shared_bytes") or ptx.get("smem_bytes", 0))
+        local_bytes = int(k.get("local_bytes") or ptx.get("lmem_bytes", 0))
+        const0_bytes = int(k.get("const0_bytes") or ptx.get("const0_bytes", 0))
+        spill_stores = int(ptx.get("spill_stores", 0))
+        spill_loads = int(ptx.get("spill_loads", 0))
+        barriers = int(ptx.get("barriers", 0))
+
+        live = peaks.get(name) or {}
+        peak_live_gpr = live.get("peak_live_gpr", live.get("gpr"))
+        peak_live_ugpr = live.get("peak_live_ugpr", live.get("ugpr"))
+        peak_live_pred = live.get("peak_live_pred", live.get("pred"))
+
+        occupancy = derive_nv_occupancy(regs, shared_bytes, threads, limits)
+
+        if spill_stores or spill_loads:
+            payload["warnings"].append(
+                {
+                    "kind": "spill",
+                    "kernel": short,
+                    "text": f"register spilling detected (spill_stores={spill_stores}, "
+                    f"spill_loads={spill_loads})",
+                }
+            )
+        if occupancy["over_reg_cap"]:
+            payload["warnings"].append(
+                {
+                    "kind": "over_reg_cap",
+                    "kernel": short,
+                    "text": f"{regs} registers exceeds the "
+                    f"{limits.max_regs_per_thread}-register per-thread cap",
+                }
+            )
+
+        payload["kernels"].append(
+            {
+                "name": name,
+                "demangled": demangled,
+                "short": short,
+                "regs": regs,
+                "stack_bytes": stack_bytes,
+                "shared_bytes": shared_bytes,
+                "local_bytes": local_bytes,
+                "const0_bytes": const0_bytes,
+                "spill_stores": spill_stores,
+                "spill_loads": spill_loads,
+                "barriers": barriers,
+                "peak_live_gpr": peak_live_gpr,
+                "peak_live_ugpr": peak_live_ugpr,
+                "peak_live_pred": peak_live_pred,
+                "occupancy": occupancy,
+            }
+        )
 
     payload["primary"] = payload["kernels"][0]["name"]
     return payload

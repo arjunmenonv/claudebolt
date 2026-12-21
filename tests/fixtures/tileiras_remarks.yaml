@@ -1,0 +1,139 @@
+--- !Passed
+Pass:            Memory
+Name:            RemarkMemoryLoadInstructionSelected
+DebugLoc:        { File: '/tmp/tmp9z8g6e4_/ct_fix.py', Line: 6, Column: 9 }
+Function:        vadd
+Args:
+  - RemarkId:    5
+  - Remark:      Load instruction selected
+  - Instruction: Global-memory load instruction
+...
+--- !Passed
+Pass:            Memory
+Name:            RemarkMemoryLoadInstructionSelected
+DebugLoc:        { File: '/tmp/tmp9z8g6e4_/ct_fix.py', Line: 7, Column: 9 }
+Function:        vadd
+Args:
+  - RemarkId:    3
+  - Remark:      Load instruction selected
+  - Instruction: Global-memory load instruction
+...
+--- !Failure
+Pass:            Memory
+Name:            RemarkMemoryTmaLoadFailed
+DebugLoc:        { File: '/tmp/tmp9z8g6e4_/ct_fix.py', Line: 6, Column: 9 }
+Function:        vadd
+Args:
+  - RemarkId:    4
+  - Remark:      Failed to select TMA load instruction
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":6:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":6:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":6:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":6:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":6:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":6:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":6:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":6:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":6:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":6:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":6:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":6:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":6:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":6:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":6:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":6:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":6:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":6:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":6:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":6:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":6:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":6:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":6:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":6:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":6:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":6:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":6:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":6:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":6:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":6:9): base pointer not 16-byte aligned'
+...
+--- !Missed
+Pass:            Memory
+Name:            RemarkTensorViewIndexTypeNarrowing
+DebugLoc:        { File: '/tmp/tmp9z8g6e4_/ct_fix.py', Line: 4, Column: 0 }
+Function:        vadd
+Args:
+  - RemarkId:    6
+  - Remark:      'Could not narrow tensor_view indexing to i32: index computations may require 64 bits'
+...
+--- !Failure
+Pass:            Memory
+Name:            RemarkMemoryTmaStoreFailed
+DebugLoc:        { File: '/tmp/tmp9z8g6e4_/ct_fix.py', Line: 8, Column: 4 }
+Function:        vadd
+Args:
+  - RemarkId:    1
+  - Remark:      Failed to select TMA store instruction
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":8:4): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":8:4): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":8:4): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":8:4): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":8:4): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":8:4): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":8:4): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":8:4): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":8:4): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":8:4): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":8:4): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":8:4): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":8:4): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":8:4): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":8:4): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":8:4): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":8:4): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":8:4): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":8:4): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":8:4): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":8:4): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":8:4): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":8:4): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":8:4): base pointer not 16-byte aligned'
+...
+--- !Failure
+Pass:            Memory
+Name:            RemarkMemoryTmaLoadFailed
+DebugLoc:        { File: '/tmp/tmp9z8g6e4_/ct_fix.py', Line: 7, Column: 9 }
+Function:        vadd
+Args:
+  - RemarkId:    2
+  - Remark:      Failed to select TMA load instruction
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":7:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":7:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":7:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":7:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":7:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":7:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":7:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":7:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":7:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":7:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":7:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":7:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":7:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":7:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":7:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":7:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":7:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":7:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":7:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":7:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":7:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":7:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":7:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":7:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":7:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":7:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":7:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":7:9): base pointer not 16-byte aligned'
+  - Reason:      'loc("/tmp/tmp9z8g6e4_/ct_fix.py":7:9): base pointer not 16-byte aligned'
+...

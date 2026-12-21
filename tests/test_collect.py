@@ -252,3 +252,40 @@ def test_resolve_artifacts_root(tmp_path, monkeypatch):
     assert collect.resolve_artifacts_root() == tmp_path / "env"
     monkeypatch.delenv("CLAUDEBOLT_ARTIFACTS")
     assert collect.resolve_artifacts_root().name == "artifacts"
+
+
+def test_writes_and_loads_sass_and_remarks(tmp_path, opts):
+    dumps = FakeBackend().collect(opts)
+    dumps.sass = {"arch": "sm_100", "kernels": [{"name": "k", "n_insns": 4}]}
+    dumps.remarks = [{"pass": "tileir-sched", "message": "ok"}]
+    root = tmp_path / "artifacts"
+    result = collect.run(
+        FakeBackend(dumps), opts, artifacts_root=root, run_name="nv", make_viewer=False,
+        body_phases=None,
+    )
+    assert (result.run_dir / "sass.json").is_file()
+    assert (result.run_dir / "remarks.json").is_file()
+    data = collect.load_run(result.run_dir)
+    assert data["sass"] == dumps.sass
+    assert data["remarks"] == dumps.remarks
+
+
+def test_stage_labels_and_order_include_nvidia_stages():
+    for ext in ("cutile", "cute", "nv_tileaa", "nv_tileas", "tileir", "ptx", "sass"):
+        assert ext in collect.STAGE_LABELS
+    assert collect.STAGE_ORDER == [
+        "ttir",
+        "cutile",
+        "cute",
+        "tileir",
+        "nv_tileaa",
+        "nv_tileas",
+        "ttgir",
+        "llir",
+        "ll",
+        "s",
+        "ptx",
+        "sass",
+        "disasm",
+        "mca",
+    ]

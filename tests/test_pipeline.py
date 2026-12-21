@@ -117,7 +117,35 @@ def test_pass_arg_spelling_is_honoured():
 def test_mlir_levels_map_onto_the_same_phases():
     assert P.classify("Inliner", level="ttir") == P.MIDDLE
     assert P.classify("TritonGPUCoalesce", level="ttgir") == P.TARGET_IR
+    assert P.classify("Canonicalizer", level="tileir") == P.TARGET_IR
+    assert P.classify("Canonicalizer", level="cutile") == P.TARGET_IR
+    assert P.classify("Canonicalizer", level="cute") == P.TARGET_IR
+    assert P.classify("Canonicalizer", level="cute_nvgpu") == P.TARGET_IR
+    assert P.classify("Canonicalizer", level="nv_tileaa") == P.TARGET_IR
+    assert P.classify("Canonicalizer", level="nv_tileas") == P.TARGET_IR
+    assert P.classify("ConvertToLLVM", level="nvvm") == P.CODEGEN
     assert P.classify("ConvertToLLVM", level="llir") == P.CODEGEN
+
+
+@pytest.mark.parametrize(
+    ("name", "arg"),
+    [
+        ("NVPTXLowerArgs", ""),
+        ("NVVMOptimizeForTarget", ""),
+        ("CuTeToNVGPU", ""),
+        ("CuteLayoutFold", ""),
+        ("CudaTileLower", ""),
+        ("TileIRFuse", ""),
+        ("SomePass", "nvptx-lower-args"),
+        ("SomePass", "nvvm-optimize"),
+        ("SomePass", "cute-layout"),
+        ("SomePass", "convert-cute-to-nvgpu"),
+        ("SomePass", "cuda-tile-lower"),
+        ("SomePass", "tileir-fuse"),
+    ],
+)
+def test_nvidia_target_ir_passes(name, arg):
+    assert P.classify(name, level="llvm", arg=arg) == P.TARGET_IR
 
 
 def test_unknown_pass_falls_back_to_middle_end():

@@ -77,6 +77,10 @@ class RawDumps:
         Register/LDS/occupancy dict, serialised to ``resources.json``.
     mca:
         Structured `llvm-mca` result (see `claudebolt.mca`), or ``None``.
+    sass:
+        Structured SASS analysis dict, serialised to ``sass.json``, or ``None``.
+    remarks:
+        Compiler optimization remarks list, serialised to ``remarks.json``, or ``None``.
     """
 
     backend: str
@@ -88,6 +92,8 @@ class RawDumps:
     stages: dict[str, str] = field(default_factory=dict)
     resources: dict[str, Any] = field(default_factory=dict)
     mca: dict[str, Any] | None = None
+    sass: dict[str, Any] | None = None
+    remarks: list[dict[str, Any]] | None = None
     level_ext: dict[str, str] = field(default_factory=dict)
     meta: dict[str, Any] = field(default_factory=dict)
     #: optional in-place refinement of `PassEntry.level` (see `parse_passes`)

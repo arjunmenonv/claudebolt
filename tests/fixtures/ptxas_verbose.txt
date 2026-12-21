@@ -1,0 +1,7 @@
+ptxas info    : Processing kernel_cutlass_k_dot_tensorptrf32gmemo412814_tensorptrf32gmemo412814_tensorptrf32gmemo1281_0
+ptxas info    : 0 bytes gmem
+ptxas info    : Compiling entry function 'kernel_cutlass_k_dot_tensorptrf32gmemo412814_tensorptrf32gmemo412814_tensorptrf32gmemo1281_0' for 'sm_100a'
+ptxas info    : Function properties for kernel_cutlass_k_dot_tensorptrf32gmemo412814_tensorptrf32gmemo412814_tensorptrf32gmemo1281_0
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 20 registers, used 0 barriers
+ptxas info    : Compile time = 2.758 ms

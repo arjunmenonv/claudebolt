@@ -115,16 +115,26 @@ _TARGET_IR_NAMES = {
 #: AMDGPU markers, matched on the *original* spelling.  ``SI`` needs care: it is
 #: a prefix of ordinary passes like ``SimplifyCFGPass``, so it only counts when
 #: followed by a capital or a word break (``SIFoldOperands``, ``SI Memory ...``).
-_TARGET_PREFIX_RE = re.compile(r"^(?:AMDGPU|GCN|R600|SI(?=[A-Z0-9 _-]))")
+_TARGET_PREFIX_RE = re.compile(
+    r"^(?:AMDGPU|GCN|R600|SI(?=[A-Z0-9 _-])|NVPTX|NVVM|CuTe|Cute|CudaTile|TileIR)"
+)
 
 #: the same markers in ``(pass-arg)`` spelling, which is always lower-kebab
-_TARGET_ARG_PREFIX_RE = re.compile(r"^(?:amdgpu|gcn|r600|si)-")
+_TARGET_ARG_PREFIX_RE = re.compile(
+    r"^(?:amdgpu|gcn|r600|si|nvptx|nvvm|cute|convert-cute|cuda-tile|tileir)-"
+)
 
 #: MLIR dialects map straight onto the same phases
 _LEVEL_PHASE = {
     "ttir": MIDDLE,
+    "cutile": TARGET_IR,
+    "cute": TARGET_IR,
+    "cute_nvgpu": TARGET_IR,
     "ttgir": TARGET_IR,
     "tileir": TARGET_IR,
+    "nv_tileaa": TARGET_IR,
+    "nv_tileas": TARGET_IR,
+    "nvvm": CODEGEN,
     "llir": CODEGEN,
 }
 

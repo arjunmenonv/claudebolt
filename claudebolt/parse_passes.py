@@ -417,8 +417,14 @@ DEFAULT_LEVEL_EXT = {
     "mir": "mir",
     "mlir": "mlir",
     "ttir": "mlir",
+    "cutile": "cutile",
+    "cute": "mlir",
+    "cute_nvgpu": "mlir",
     "ttgir": "mlir",
     "tileir": "mlir",
+    "nv_tileaa": "mlir",
+    "nv_tileas": "mlir",
+    "nvvm": "mlir",
     "llir": "mlir",
 }
 
