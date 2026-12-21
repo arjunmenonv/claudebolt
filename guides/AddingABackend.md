@@ -21,7 +21,7 @@ Adding a new GPU compiler or DSL to `claudebolt` requires implementing one
      `nvdisasm`/`cuobjdump` directly.
 
 2. **Register lazily in `claudebolt/backends/__init__.py`**:
-   - Add `"<name>": "claudebolt.backends.<module>:<ClassName>"` to `_REGISTRY`.
+   - Add `"<name>": ("claudebolt.backends.<module>", "<ClassName>")` to `_REGISTRY`.
    - Update `tests/test_cli.py::test_backend_registry_lists_all_backends`.
 
 3. **Add pass/stage metadata (only if introducing new IR levels or stage extensions)**:
